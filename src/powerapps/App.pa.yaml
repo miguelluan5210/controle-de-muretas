@@ -1,0 +1,265 @@
+App:
+  Properties:
+    Formulas: |-
+      =// ===== Muretas de Contenção · fórmulas nomeadas =====
+      // --- Paleta da empresa ---
+      nfAzul = ColorValue("#113CEA");
+      nfAzulEscuro = ColorValue("#0A2BB5");
+      nfAzulClaro = ColorValue("#EAF0FF");
+      nfAzulClaroHover = ColorValue("#DEE7FF");
+      nfAzulClaroForte = ColorValue("#CFDCFF");
+      nfMarinho = ColorValue("#000064");
+      nfCiano = ColorValue("#0FD3E8");
+      // --- Neutros ---
+      nfFundo = ColorValue("#F2F4F8");
+      nfSuperficie = ColorValue("#FFFFFF");
+      nfTexto = ColorValue("#11163D");
+      nfTextoSec = ColorValue("#5F6680");
+      nfTextoTer = ColorValue("#8A90A6");
+      nfLinha = ColorValue("#E6E9F0");
+      nfCampo = ColorValue("#EEF1F6");
+      nfCampoHover = ColorValue("#E5E9F0");
+      nfCampoForte = ColorValue("#DADFE8");
+      nfSegmento = ColorValue("#E6E9F0");
+      nfDesab = ColorValue("#E9ECF3");
+      nfAlca = ColorValue("#D5D9E3");
+      nfVeu = RGBA(11, 15, 58, 0.42);
+      // --- Situação (sempre junto com texto, nunca só a cor) ---
+      nfVermelho = ColorValue("#C4291C");
+      nfVermelhoTexto = ColorValue("#A3241A");
+      nfVermelhoFundo = ColorValue("#FDECEA");
+      nfAmbar = ColorValue("#D98A00");
+      nfAmbarTexto = ColorValue("#9A5B00");
+      nfAmbarFundo = ColorValue("#FFF4E0");
+      nfVerde = ColorValue("#1A7A43");
+      nfVerdeFundo = ColorValue("#E7F5EC");
+      nfCinza = ColorValue("#8C94A8");
+      // --- Fonte e tamanhos de tela ---
+      nfFonte = Font.'Segoe UI';
+      nfCelular = App.Width < 600;
+      nfDuasColunas = App.Width >= 900;
+      nfMenuLargo = App.Width >= 1100;
+      nfMargem = If(App.Width < 400, 16, App.Width < 600, 20, App.Width < 1100, 24, 36);
+      nfLargLista = If(App.Width >= 1300, 440, 380);
+      // largura útil do conteúdo (sem menu e margens) e do painel de detalhe (sem a lista e o padding)
+      nfLargConteudo = App.Width - If(nfCelular, 0, If(nfMenuLargo, 240, 84) + 1) - 2 * nfMargem;
+      nfLargDetalhe = If(nfDuasColunas, nfLargConteudo - nfLargLista - 16 - 48, nfLargConteudo);
+      // --- Usuário e permissões ---
+      nfEmail = Lower(User().Email);
+      nfAdmin = varPerfil = "ADMIN";
+      // lançador só lança nas salas do local em q tem linha LANCADOR (ou "*"); admin lança em todas. Vale pra sala aberta
+      nfPodeLancar = varPerfil = "ADMIN" || !IsBlank(LookUp(colAcessos, Perfil = "LANCADOR" && (CodLocal = "*" || CodLocal = nfLocalSala)));
+      // salas em q a pessoa lança, em texto (pro aviso de mudança de acesso)
+      nfLancaEm = If(varPerfil = "ADMIN" || !IsBlank(LookUp(colAcessos, Perfil = "LANCADOR" && CodLocal = "*")), "todas as salas", Concat(Filter(nfLocais, Title in Filter(colAcessos, Perfil = "LANCADOR").CodLocal), 'Nome (field_2)', " e "));
+      nfNomePerfil = Switch(varPerfil, "ADMIN", "Administrador", "LANCADOR", "Lançador", "Consulta");
+      nfPrimeiroNome = Proper(First(Split(Trim(Coalesce(varUsuario.Nome, "")), " ")).Value);
+      // primeiro e último nome (o nome inteiro não cabe no rodapé do menu)
+      nfNomeCurto = With({p: Split(Trim(Coalesce(varUsuario.Nome, "")), " ")}, If(CountRows(p) > 1, First(p).Value & " " & Last(p).Value, Coalesce(varUsuario.Nome, nfEmail)));
+      nfIniciais = With({p: Split(Trim(Coalesce(varUsuario.Nome, nfEmail)), " ")}, Upper(Left(First(p).Value, 1) & If(CountRows(p) > 1, Left(Last(p).Value, 1), "")));
+      // --- Menu (cada tela nova entra aqui; SoAdmin só aparece pro ADMIN) ---
+      nfMenu = Filter(
+          Table(
+              {Texto: "Início", Icone: Icon.Home, Tela: scrInicio, SoAdmin: false},
+              {Texto: "Mapa", Icone: Icon.Waypoint, Tela: scrMapa, SoAdmin: false},
+              {Texto: If(nfMenuLargo, "Lançamento", "Lançar"), Icone: Icon.CheckBadge, Tela: scrInspecao, SoAdmin: false},
+              {Texto: "Muretas", Icone: Icon.DetailList, Tela: scrMuretas, SoAdmin: false},
+              {Texto: "Cadastros", Icone: Icon.Settings, Tela: scrCadastros, SoAdmin: true}
+          ),
+          !SoAdmin || varPerfil = "ADMIN"
+      );
+      // --- Cadastros gerais (carregados em colCad) ---
+      nfLocais = Sort(Filter(colCad, Tipo = "LOCAL" && Coalesce(Ativo, true)), Ordem);
+      nfSalas = Sort(Filter(colCad, Tipo = "SALA" && Coalesce(Ativo, true)), Title);
+      nfLocalSala = LookUp(nfSalas, Title = varSala).CodLocal;
+      // salas q existem na fábrica mas ainda não têm mureta na lista
+      nfSalasNovas = Filter(
+          Table(
+              {Sala: "S05A", Nome: "Sala 05A", Ini: 701, Vaos: 29, Ordem: 8, Local: "LOCAL-2"},
+              {Sala: "S05B", Nome: "Sala 05B", Ini: 901, Vaos: 29, Ordem: 9, Local: "LOCAL-2"}
+          ),
+          CountRows(Filter(colMur, CodSala = Sala)) < Vaos * 2
+      );
+      nfSemRede = !Connection.Connected;
+      // --- Situações (sempre com texto junto da cor) ---
+      nfSit = Table(
+          {Id: "QUEBRADA", Texto: "Quebrada", Curto: "Quebrada", Plural: "Quebradas", Cor: nfVermelho, CorTexto: nfVermelhoTexto, Fundo: nfVermelhoFundo, Hexa: "#D22F20", Ordem: 1, Ajuda: "Caiu a maior parte da parede."},
+          {Id: "PARCIAL", Texto: "Parcial", Curto: "Parcial", Plural: "Parciais", Cor: nfAmbar, CorTexto: nfAmbarTexto, Fundo: nfAmbarFundo, Hexa: "#F5AC1B", Ordem: 2, Ajuda: "Faltam alguns blocos, a maioria está em pé."},
+          {Id: "SEM_REGISTRO", Texto: "Sem registro", Curto: "Sem reg.", Plural: "Sem registro", Cor: nfCinza, CorTexto: nfTextoSec, Fundo: nfCampo, Hexa: "#A9B0C2", Ordem: 3, Ajuda: "Ainda não teve lançamento."},
+          {Id: "OK", Texto: "OK", Curto: "OK", Plural: "OK", Cor: nfVerde, CorTexto: nfVerde, Fundo: nfVerdeFundo, Hexa: "#1F9150", Ordem: 4, Ajuda: "Parede inteira, sem bloco faltando."}
+      );
+      // desenho dos blocos usado nos botões de situação
+      nfTijolos = Table({Id: "OK", Svg: "data:image/svg+xml;utf8," & EncodeUrl("<svg xmlns='http://www.w3.org/2000/svg' fill='#1F9150' viewBox='0 0 640 300'><rect x='8' y='155' width='114' height='113' rx='16'/><rect x='134' y='155' width='114' height='113' rx='16'/><rect x='260' y='155' width='114' height='113' rx='16'/><rect x='386' y='155' width='114' height='113' rx='16'/><rect x='512' y='155' width='114' height='113' rx='16'/><rect x='8' y='30' width='114' height='113' rx='16'/><rect x='134' y='30' width='114' height='113' rx='16'/><rect x='260' y='30' width='114' height='113' rx='16'/><rect x='386' y='30' width='114' height='113' rx='16'/><rect x='512' y='30' width='114' height='113' rx='16'/></svg>")}, {Id: "PARCIAL", Svg: "data:image/svg+xml;utf8," & EncodeUrl("<svg xmlns='http://www.w3.org/2000/svg' fill='#D98A00' viewBox='0 0 640 300'><rect x='8' y='155' width='114' height='113' rx='16'/><rect x='134' y='155' width='114' height='113' rx='16'/><rect x='260' y='155' width='114' height='113' rx='16'/><rect x='386' y='155' width='114' height='113' rx='16'/><rect x='512' y='155' width='114' height='113' rx='16'/><rect x='8' y='30' width='114' height='113' rx='16'/><rect x='386' y='30' width='114' height='113' rx='16'/></svg>")}, {Id: "QUEBRADA", Svg: "data:image/svg+xml;utf8," & EncodeUrl("<svg xmlns='http://www.w3.org/2000/svg' fill='#C4291C' viewBox='0 0 640 300'><rect x='8' y='155' width='114' height='113' rx='16'/><rect x='260' y='155' width='114' height='113' rx='16'/><rect x='512' y='155' width='114' height='113' rx='16'/><rect x='140' y='170' width='114' height='113' rx='16' transform='rotate(38 200 230)' opacity='.75'/></svg>")});
+      // --- Muretas (todas as salas) ---
+      nfMur = Filter(colMur, Coalesce(Ativo, true));
+      nfQtdQuebrada = CountRows(Filter(nfMur, Situacao = "QUEBRADA"));
+      nfQtdParcial = CountRows(Filter(nfMur, Situacao = "PARCIAL"));
+      nfQtdOK = CountRows(Filter(nfMur, Situacao = "OK"));
+      nfQtdSem = CountRows(nfMur) - nfQtdQuebrada - nfQtdParcial - nfQtdOK;
+      nfMurSel = LookUp(nfMur, Forno = varForno);
+      // --- Trechos (grupos de uns 10 vãos usados no mapa e no lançamento da semana) ---
+      nfTrechos = AddColumns(
+          AddColumns(
+              ForAll(
+                  Distinct(nfMur, CodSala & "|" & Lado & "|" & Trecho) As d,
+                  With(
+                      {p: Split(d.Value, "|")},
+                      {
+                          Chave: d.Value,
+                          CodSala: First(p).Value,
+                          Lado: Value(Last(FirstN(p, 2)).Value),
+                          Trecho: Last(p).Value,
+                          Ini: Value(First(Split(Last(p).Value, "-")).Value)
+                      }
+                  )
+              ) As t,
+              Linhas, Filter(nfMur, CodSala = t.CodSala && Trecho = t.Trecho),
+              IdInsp, LookUp(colInsp, CodSala = t.CodSala && Trecho = t.Trecho && Coalesce(Ativo, true)).ID,
+              Mudaram, CountRows(Distinct(Filter(colMovSemana, CodSala = t.CodSala && Trecho = t.Trecho && !Coalesce(Estornada, false) && StatusGravacao = "OK"), Forno))
+          ),
+          Qtd, CountRows(Linhas),
+          QtdOK, CountRows(Filter(Linhas, Situacao = "OK")),
+          QtdParcial, CountRows(Filter(Linhas, Situacao = "PARCIAL")),
+          QtdQuebrada, CountRows(Filter(Linhas, Situacao = "QUEBRADA")),
+          Feito, !IsBlank(IdInsp)
+      );
+      nfQtdTrechos = CountRows(nfTrechos);
+      nfQtdFeitos = CountRows(Filter(nfTrechos, Feito));
+      // próximo trecho da semana, nas salas em q a pessoa lança; depois, os trechos com mais dano primeiro
+      nfProxTrecho = First(Sort(Filter(nfTrechos, !Feito && (nfAdmin || LookUp(nfSalas, Title = CodSala).CodLocal in colAcessos.CodLocal || "*" in colAcessos.CodLocal)), CodSala & "|" & Text(Ini, "0000")));
+      nfAtencao = FirstN(Sort(Filter(nfTrechos, QtdQuebrada + QtdParcial > 0), -(QtdQuebrada * 100 + QtdParcial)), 6);
+      // abriu e não veio mureta nenhuma: avisa em vez de mostrar tudo zerado
+      nfSemDados = !Coalesce(varCarregando, false) && IsEmpty(nfMur);
+      nfUltMud = FirstN(Sort(Filter(colMovSemana, !Coalesce(Estornada, false) && StatusGravacao = "OK"), DataHoraMov, SortOrder.Descending), 6);
+      nfResumoSala = AddColumns(
+          AddColumns(
+              nfSalas As s,
+              Total, CountRows(Filter(nfMur, CodSala = s.Title)),
+              NQueb, CountRows(Filter(nfMur, CodSala = s.Title && Situacao = "QUEBRADA")),
+              NParc, CountRows(Filter(nfMur, CodSala = s.Title && Situacao = "PARCIAL")),
+              NOk, CountRows(Filter(nfMur, CodSala = s.Title && Situacao = "OK"))
+          ),
+          NSem, Total - NQueb - NParc - NOk
+      );
+      // --- Sala e lado abertos (mapa e lançamento da semana) ---
+      nfMurLado = Filter(nfMur, CodSala = varSala && Lado = varLado);
+      nfRotLado1 = With({m: Filter(nfMur, CodSala = varSala && Lado = 1)}, If(IsEmpty(m), "—", Min(m, Forno) & "–" & Max(m, Forno)));
+      nfRotLado2 = With({m: Filter(nfMur, CodSala = varSala && Lado = 2)}, If(IsEmpty(m), "—", Min(m, Forno) & "–" & Max(m, Forno)));
+      nfRotLado = If(varLado = 1, nfRotLado1, nfRotLado2);
+      // de quem olha da rua: no lado da linha menor o número cresce pra esquerda
+      nfTrechosRua = Sort(Filter(nfTrechos, CodSala = varSala && Lado = varLado), If(varLado = 1, -Ini, Ini));
+      nfMurTrecho = Sort(Filter(nfMurLado, Trecho = varTrecho), If(varLado = 1, -Forno, Forno));
+      nfTrechosInsp = Sort(Filter(nfTrechos, CodSala = varSala && Lado = varLado), If(varInverte, -Ini, Ini));
+      nfTrechoInsp = LookUp(nfTrechosInsp, Trecho = Coalesce(varInspTrecho, If(nfDuasColunas, First(nfTrechosInsp).Trecho, "")));
+      // --- Mapa 3D: foto da sala vista da rua + desenho das muretas por cima ---
+      // A até H levam o ponto da fachada (metro ao longo, altura) pro lugar certo na foto
+      nfVistas = Table(
+          {Sala: "S02", Lado: 1, Foto: MAPA_S02_1, A: -0.0031711872, B: -0.0014810270, C: 0.9461676902, D: -0.0000824718, E: -0.0249427611, F: 0.8242320562, G: 0.0051484526, H: -0.0029620540},
+          {Sala: "S02", Lado: 2, Foto: MAPA_S02_2, A: 0.0083196397, B: -0.0014810270, C: 0.0538323098, D: -0.0000824718, E: -0.0249427611, F: 0.8242320562, G: 0.0051484526, H: -0.0029620540},
+          {Sala: "S03", Lado: 1, Foto: MAPA_S03_1, A: -0.0031711872, B: -0.0014810270, C: 0.9461676902, D: -0.0000824718, E: -0.0249427611, F: 0.8242320562, G: 0.0051484526, H: -0.0029620540},
+          {Sala: "S03", Lado: 2, Foto: MAPA_S03_2, A: 0.0083196397, B: -0.0014810270, C: 0.0538323098, D: -0.0000824718, E: -0.0249427611, F: 0.8242320562, G: 0.0051484526, H: -0.0029620540},
+          {Sala: "S04", Lado: 1, Foto: MAPA_S04_1, A: -0.0031711872, B: -0.0014810270, C: 0.9461676902, D: -0.0000824718, E: -0.0249427611, F: 0.8242320562, G: 0.0051484526, H: -0.0029620540},
+          {Sala: "S04", Lado: 2, Foto: MAPA_S04_2, A: 0.0083196397, B: -0.0014810270, C: 0.0538323098, D: -0.0000824718, E: -0.0249427611, F: 0.8242320562, G: 0.0051484526, H: -0.0029620540},
+          {Sala: "S05A", Lado: 1, Foto: MAPA_S05A_1, A: -0.0035588865, B: -0.0016236821, C: 0.9459097352, D: -0.0000129259, E: -0.0280099821, F: 0.8357743148, G: 0.0057904785, H: -0.0032473642},
+          {Sala: "S05A", Lado: 2, Foto: MAPA_S05A_2, A: 0.0093493650, B: -0.0016236821, C: 0.0540902648, D: -0.0000129259, E: -0.0280099821, F: 0.8357743148, G: 0.0057904785, H: -0.0032473642},
+          {Sala: "S05B", Lado: 1, Foto: MAPA_S05B_1, A: -0.0035588865, B: -0.0016236821, C: 0.9459097352, D: -0.0000129259, E: -0.0280099821, F: 0.8357743148, G: 0.0057904785, H: -0.0032473642},
+          {Sala: "S05B", Lado: 2, Foto: MAPA_S05B_2, A: 0.0093493650, B: -0.0016236821, C: 0.0540902648, D: -0.0000129259, E: -0.0280099821, F: 0.8357743148, G: 0.0057904785, H: -0.0032473642},
+          {Sala: "S06A", Lado: 1, Foto: MAPA_S06A_1, A: -0.0060637095, B: -0.0023243246, C: 0.9451625407, D: 0.0008711850, E: -0.0478561029, F: 0.9127799078, G: 0.0099937738, H: -0.0046486493},
+          {Sala: "S06A", Lado: 2, Foto: MAPA_S06A_2, A: 0.0160574832, B: -0.0023243246, C: 0.0548374593, D: 0.0008711850, E: -0.0478561029, F: 0.9127799078, G: 0.0099937738, H: -0.0046486493},
+          {Sala: "S06B", Lado: 1, Foto: MAPA_S06B_1, A: -0.0060637095, B: -0.0023243246, C: 0.9451625407, D: 0.0008711850, E: -0.0478561029, F: 0.9127799078, G: 0.0099937738, H: -0.0046486493},
+          {Sala: "S06B", Lado: 2, Foto: MAPA_S06B_2, A: 0.0160574832, B: -0.0023243246, C: 0.0548374593, D: 0.0008711850, E: -0.0478561029, F: 0.9127799078, G: 0.0099937738, H: -0.0046486493},
+          {Sala: "S07A", Lado: 1, Foto: MAPA_S07A_1, A: -0.0052029824, B: -0.0021278191, C: 0.9452337289, D: 0.0004817127, E: -0.0410351747, F: 0.8858567739, G: 0.0085394065, H: -0.0042556381},
+          {Sala: "S07A", Lado: 2, Foto: MAPA_S07A_2, A: 0.0137423889, B: -0.0021278191, C: 0.0547662711, D: 0.0004817127, E: -0.0410351747, F: 0.8858567739, G: 0.0085394065, H: -0.0042556381},
+          {Sala: "S07B", Lado: 1, Foto: MAPA_S07B_1, A: -0.0052029824, B: -0.0021278191, C: 0.9452337289, D: 0.0004817127, E: -0.0410351747, F: 0.8858567739, G: 0.0085394065, H: -0.0042556381},
+          {Sala: "S07B", Lado: 2, Foto: MAPA_S07B_2, A: 0.0137423889, B: -0.0021278191, C: 0.0547662711, D: 0.0004817127, E: -0.0410351747, F: 0.8858567739, G: 0.0085394065, H: -0.0042556381}
+      );
+      nfVista = LookUp(nfVistas, Sala = varSala && Lado = varLado);
+      nfPlanta = Table(
+          {Sala: "S02", PX: 0.6940, PY: 0.6942},
+          {Sala: "S03", PX: 0.8714, PY: 0.7005},
+          {Sala: "S04", PX: 0.6982, PY: 0.5555},
+          {Sala: "S05A", PX: 0.6133, PY: 0.4906},
+          {Sala: "S05B", PX: 0.5672, PY: 0.3309},
+          {Sala: "S06A", PX: 0.5548, PY: 0.6467},
+          {Sala: "S06B", PX: 0.4907, PY: 0.5240},
+          {Sala: "S07A", PX: 0.1304, PY: 0.2917},
+          {Sala: "S07B", PX: 0.0906, PY: 0.1182}
+      );
+      nfMolde = Table(
+          {Id: "OK", Pontos: Table({U: 0.07, V: 0}, {U: 0.07, V: 1.5}, {U: 0.93, V: 1.5}, {U: 0.93, V: 0})},
+          {Id: "SEM_REGISTRO", Pontos: Table({U: 0.07, V: 0}, {U: 0.07, V: 1.5}, {U: 0.93, V: 1.5}, {U: 0.93, V: 0})},
+          {Id: "PARCIAL", Pontos: Table({U: 0.07, V: 0}, {U: 0.07, V: 1.5}, {U: 0.3, V: 1.5}, {U: 0.3, V: 0.8}, {U: 0.6, V: 0.8}, {U: 0.6, V: 1.5}, {U: 0.76, V: 1.5}, {U: 0.76, V: 0.8}, {U: 0.93, V: 0.8}, {U: 0.93, V: 0})},
+          {Id: "QUEBRADA", Pontos: Table({U: 0.07, V: 0}, {U: 0.07, V: 0.8}, {U: 0.24, V: 0.8}, {U: 0.24, V: 0.3}, {U: 0.4, V: 0.3}, {U: 0.4, V: 0.9}, {U: 0.58, V: 0.9}, {U: 0.58, V: 0.3}, {U: 0.74, V: 0.3}, {U: 0.74, V: 0.7}, {U: 0.93, V: 0.7}, {U: 0.93, V: 0})}
+      );
+      nfModoMapa = If(Coalesce(varMapaPlanta, true), "PLANTA", IsBlank(varTrecho), "LADO", "TRECHO");
+      nfMapaLarg = If(nfCelular, 760, nfLargConteudo);
+      nfMapaAlt = RoundDown(nfMapaLarg / 2.5, 0);
+      // no PC a planta cabe inteira na tela, sem rolar
+      nfPlantaAlt = If(nfCelular, RoundDown(nfLargConteudo / 2, 0), Min(RoundDown(nfLargConteudo / 2, 0), Max(320, App.Height - 320)));
+      // coordenada inteira de propósito: número com vírgula (pt-BR) quebra o SVG
+      nfSvgMuretas = "data:image/svg+xml;utf8," & EncodeUrl(
+          "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16000 6400' preserveAspectRatio='none'>" &
+          With(
+              {z: nfVista},
+              Concat(
+                  nfMurLado As m,
+                  "<path fill='" & LookUp(nfSit, Id = m.Situacao).Hexa & "' d='M" &
+                  Concat(
+                      LookUp(nfMolde, Id = m.Situacao).Pontos As q,
+                      With(
+                          {u: (m.Vao - 1 + q.U) * 7.52 + RoundDown((m.Vao - 1) / 10, 0) * 6},
+                          With(
+                              {w: 1 + z.G * u + z.H * q.V},
+                              Round(16000 * (z.A * u + z.B * q.V + z.C) / w, 0) & " " & Round(6400 * (z.D * u + z.E * q.V + z.F) / w, 0)
+                          )
+                      ),
+                      "L"
+                  ) & "Z'/>"
+              )
+          ) & "</svg>"
+      );
+      // caixa de cada trecho na foto, pra dar pra tocar (N = ordem do trecho no lado)
+      nfCaixas = With(
+          {z: nfVista, base: Min(nfMurLado, Forno)},
+          ForAll(
+              Sort(Filter(nfTrechos, CodSala = varSala && Lado = varLado), Ini) As t,
+              With(
+                  {a: t.Ini - base, b: t.Ini - base + t.Qtd},
+                  With(
+                      {
+                          u1: a * 7.52 + RoundDown(a / 10, 0) * 6,
+                          u2: b * 7.52 + RoundDown((b - 1) / 10, 0) * 6
+                      },
+                      With(
+                          {
+                              x1: (z.A * u1 + z.C) / (1 + z.G * u1),
+                              x2: (z.A * u2 + z.C) / (1 + z.G * u2),
+                              y1: (z.D * u1 + z.F) / (1 + z.G * u1),
+                              y2: (z.D * u2 + z.F) / (1 + z.G * u2),
+                              t1: (z.D * u1 + z.E * 22 + z.F) / (1 + z.G * u1 + z.H * 22),
+                              t2: (z.D * u2 + z.E * 22 + z.F) / (1 + z.G * u2 + z.H * 22),
+                              tm: (z.D * (u1 + u2) / 2 + z.E * 12 + z.F) / (1 + z.G * (u1 + u2) / 2 + z.H * 12),
+                              xm: (z.A * (u1 + u2) / 2 + z.B * 12 + z.C) / (1 + z.G * (u1 + u2) / 2 + z.H * 12)
+                          },
+                          {Ini: t.Ini, Trecho: t.Trecho, QtdQuebrada: t.QtdQuebrada, QtdParcial: t.QtdParcial, QtdOK: t.QtdOK, Qtd: t.Qtd, BX: Min(x1, x2), BL: Abs(x2 - x1), BY: Min(t1, t2), BH: Max(y1, y2) + 0.03 - Min(t1, t2), PX: xm, PY: tm}
+                      )
+                  )
+              )
+          )
+      );
+      // --- Estorno: texto do bloqueio; vazio = pode estornar ---
+      nfBloqueioEstorno = If(
+          IsBlank(varMovSel), "",
+          varMovSel.Tipo = "ESTORNO", "Isso já é um lançamento desfeito.",
+          varMovSel.Estornada, "Esta mudança já foi desfeita.",
+          varMovSel.StatusGravacao = "FALHA_SITUACAO", "Esse lançamento não salvou: a mureta não mudou, não tem o que desfazer.",
+          LookUp(colMur, Forno = varMovSel.Forno).Situacao <> varMovSel.SituacaoPosterior, "Essa mureta mudou de novo depois. Desfaça primeiro a mudança mais recente.",
+          nfAdmin, "",
+          IsBlank(LookUp(colAcessos, Perfil = "LANCADOR" && (CodLocal = "*" || CodLocal = varMovSel.CodLocal))), "Seu perfil não permite desfazer nessa sala.",
+          Lower(varMovSel.EmailUsuario) <> nfEmail, "Você só pode desfazer os seus lançamentos. Peça ao administrador.",
+          DateDiff(varMovSel.DataHoraMov, Now(), TimeUnit.Hours) > varHorasEstorno, "Passou o prazo de " & varHorasEstorno & " h para desfazer. Peça ao administrador.",
+          ""
+      );
+      // altura do trecho aberto no mapa (cada vão tem 12 m de altura pra 7,52 m de largura)
+      nfAltTrecho = RoundDown(1.596 * Max(If(nfCelular, 136, nfDuasColunas, 72, 104), RoundDown(nfLargConteudo / Max(1, CountRows(nfMurTrecho)), 0)), 0);
+    StartScreen: =scrInicio
+    Theme: =PowerAppsTheme

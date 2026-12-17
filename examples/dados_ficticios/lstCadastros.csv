@@ -1,0 +1,17 @@
+Title,Tipo,Nome,Ordem,CodLocal,HoraInicio,HoraFim,Valor,Ativo
+LOCAL-1,LOCAL,Salas 2 a 4,1,,,,,True
+LOCAL-2,LOCAL,Salas 5 a 7,2,,,,,True
+S02,SALA,Sala 02,1,LOCAL-1,,,,True
+S03,SALA,Sala 03,2,LOCAL-1,,,,True
+S04,SALA,Sala 04,3,LOCAL-1,,,,True
+S05A,SALA,Sala 05A,4,LOCAL-2,,,,True
+S05B,SALA,Sala 05B,5,LOCAL-2,,,,True
+S06A,SALA,Sala 06A,6,LOCAL-2,,,,True
+S06B,SALA,Sala 06B,7,LOCAL-2,,,,True
+S07A,SALA,Sala 07A,8,LOCAL-2,,,,True
+S07B,SALA,Sala 07B,9,LOCAL-2,,,,True
+22x06,TURNO,Turno 22x06,1,,22:00,06:00,,True
+06x14,TURNO,Turno 06x14,2,,06:00,14:00,,True
+14x22,TURNO,Turno 14x22,3,,14:00,22:00,,True
+HORAS_ESTORNO_PROPRIO,PARAMETRO,Horas pro lançador estornar o próprio lançamento,1,,,,24,True
+DIA_INICIO_SEMANA,PARAMETRO,Dia em q começa a semana de inspeção (2 = segunda),2,,,,2,True

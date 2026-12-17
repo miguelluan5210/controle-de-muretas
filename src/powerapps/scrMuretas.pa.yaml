@@ -1,0 +1,3292 @@
+Screens:
+  scrMuretas:
+    Properties:
+      Fill: =nfFundo
+      OnVisible: |-
+        =UpdateContext({locFolha: "", locTeclado: false});
+        Set(varGravando, false);
+        If(
+            DateDiff(Coalesce(varUltimaSync, DateAdd(Now(), -1, TimeUnit.Days)), Now(), TimeUnit.Seconds) >= 10,
+            // sincronização: relê acesso, cadastros e muretas do local sem atrapalhar quem tá lançando
+            If(
+                !IsBlank(varPerfil) && Connection.Connected && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && IsBlank(locFolha) &&
+                (!varSincronizando || DateDiff(varSyncInicio, Now(), TimeUnit.Seconds) > 120),
+                Set(varSincronizando, true);
+                Set(varSyncInicio, Now());
+                // virou a semana com o app aberto: troca a semana antes de ler
+                Set(varInicioSemana, DateAdd(Today(), -Mod(Weekday(Today()) - varDiaSemana + 7, 7), TimeUnit.Days));
+                Set(varAnoSemana, With({q: DateAdd(varInicioSemana, 3, TimeUnit.Days)}, Year(q) & "-S" & Text(RoundDown(DateDiff(Date(Year(q), 1, 1), q, TimeUnit.Days) / 7, 0) + 1, "00")));
+                With(
+                    {wRev: varRevisao, wDias: varHistDias, wForno: varForno},
+                    Set(varSyncOk, true);
+                    IfError(Refresh(lstAcessos), Set(varSyncOk, false));
+                    IfError(Refresh(lstCadastros), Set(varSyncOk, false));
+                    IfError(Refresh(lstMuretas), Set(varSyncOk, false));
+                    IfError(Refresh(lstMovimentacoes), Set(varSyncOk, false));
+                    IfError(Refresh(lstInspecoes), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncAcessos, Filter(lstAcessos, Email = nfEmail)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncCad, lstCadastros), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncMarca, FirstN(Sort(lstMuretas, Modificado, SortOrder.Descending), 1)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncInsp, Filter(lstInspecoes, AnoSemana = varAnoSemana)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncSemana, Filter(lstMovimentacoes, Tipo = "MUDANCA" && DataHoraMov >= varInicioSemana)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncMovMur, FirstN(Sort(Filter(lstMovimentacoes, CodSala = varSalaMov && Forno = varForno), DataHoraMov, SortOrder.Descending), 20)), Set(varSyncOk, false));
+                    // as muretas só são lidas inteiras se a última alteração da lista for outra (poupa o SharePoint)
+                    If(
+                        varSyncOk && Concat(colSyncMarca, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(FirstN(Sort(colMur, Modificado, SortOrder.Descending), 1), ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                        IfError(ClearCollect(colSyncMur, lstMuretas), Set(varSyncOk, false));
+                        true,
+                        ClearCollect(colSyncMur, colMur);
+                        true
+                    );
+                    // só aplica se a leitura deu certo e nada mudou enquanto lia
+                    If(
+                        varSyncOk && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && IsBlank(locFolha) && varRevisao = wRev && varHistDias = wDias && varForno = wForno,
+                        If(
+                            Concat(Filter(colSyncAcessos, Coalesce(Ativo, true)), ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colAcessos, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                            Set(varPerfilAntes, varPerfil);
+                            Set(varPodeAntes, nfLancaEm);
+                            ClearCollect(colAcessos, Filter(colSyncAcessos, Coalesce(Ativo, true)));
+                            UpdateIf(colAcessos, true, {Perfil: Switch(Upper(Trim(Perfil)), "ADMINISTRADOR", "ADMIN", "LANÇADOR", "LANCADOR", "LANCADORA", "LANCADOR", "LANÇADORA", "LANCADOR", Upper(Trim(Perfil)))});
+                            Set(varPerfil, If(!IsBlank(LookUp(colAcessos, Perfil = "ADMIN")), "ADMIN", !IsBlank(LookUp(colAcessos, Perfil = "LANCADOR")), "LANCADOR", "CONSULTA"));
+                            If(
+                                varPerfil <> varPerfilAntes,
+                                Notify("Seu acesso foi atualizado: agora seu perfil é " & nfNomePerfil & ".", NotificationType.Information, 4000),
+                                nfLancaEm <> varPodeAntes,
+                                Notify(If(IsBlank(nfLancaEm), "Seu acesso foi atualizado: agora é só consulta.", "Seu acesso foi atualizado: agora você lança em " & nfLancaEm & "."), NotificationType.Information, 4000)
+                            )
+                        );
+                        If(
+                            Concat(colSyncCad, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colCad, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                            ClearCollect(colCad, colSyncCad);
+                            Set(varHorasEstorno, Coalesce(LookUp(colCad, Tipo = "PARAMETRO" && Title = "HORAS_ESTORNO_PROPRIO").Valor, 24));
+                            Set(varDiaSemana, Coalesce(LookUp(colCad, Tipo = "PARAMETRO" && Title = "DIA_INICIO_SEMANA").Valor, 2))
+                        );
+                        If(Concat(colSyncMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colMur, colSyncMur));
+                        If(Concat(colSyncInsp, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colInsp, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colInsp, colSyncInsp));
+                        If(Concat(colSyncSemana, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colMovSemana, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colMovSemana, colSyncSemana));
+                        If(Concat(colSyncMovMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colMovMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colMovMur, colSyncMovMur));
+                        Set(varUltimaSync, Now())
+                    )
+                );
+                Set(varSincronizando, false)
+            )
+        )
+    Children:
+    - conRaizMur:
+        Control: GroupContainer@1.5.0
+        Variant: AutoLayout
+        Properties:
+          LayoutDirection: =LayoutDirection.Horizontal
+          DropShadow: =DropShadow.None
+          Fill: =nfFundo
+          BorderThickness: =0
+          LayoutGap: =0
+          X: =0
+          Y: =0
+          Width: =Parent.Width
+          Height: =Parent.Height
+        Children:
+        - conLateralMur:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =nfSuperficie
+              BorderThickness: =0
+              LayoutGap: =16
+              Visible: =!nfCelular
+              Width: =If(nfMenuLargo, 240, 84)
+              PaddingTop: =16
+              PaddingBottom: =20
+              PaddingLeft: =If(nfMenuLargo, 12, 10)
+              PaddingRight: =If(nfMenuLargo, 16, 10)
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - imgLogoLatMur:
+                Control: Image@2.2.3
+                Properties:
+                  Image: =MARCA_PREF_RGB
+                  ImagePosition: =ImagePosition.Fit
+                  TabIndex: =-1
+                  BorderThickness: =0
+                  AccessibleLabel: ="Logo"
+                  Width: =If(nfMenuLargo, 150, 64)
+                  Height: =If(nfMenuLargo, 72, 31)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =If(nfMenuLargo, AlignInContainer.Start, AlignInContainer.Center)
+            - galMenuLatMur:
+                Control: Gallery@2.15.0
+                Variant: Vertical
+                Properties:
+                  Items: =nfMenu
+                  TemplatePadding: =0
+                  ShowScrollbar: =false
+                  BorderThickness: =0
+                  Fill: =RGBA(0, 0, 0, 0)
+                  TabIndex: =0
+                  TemplateSize: =If(nfMenuLargo, 48, 62)
+                  AccessibleLabel: ="Menu"
+                  Height: =CountRows(nfMenu) * If(nfMenuLargo, 48, 62)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - conMenuLatSelMur:
+                    Control: GroupContainer@1.5.0
+                    Variant: ManualLayout
+                    Properties:
+                      DropShadow: =DropShadow.None
+                      Fill: =If(ThisItem.Tela = scrMuretas, nfAzulClaro, RGBA(0, 0, 0, 0))
+                      BorderThickness: =0
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      Width: =Parent.TemplateWidth
+                      Height: =If(nfMenuLargo, 44, 58)
+                      X: =0
+                      Y: =0
+                - icoMenuLatMur:
+                    Control: Classic/Icon@2.5.0
+                    Properties:
+                      Icon: =ThisItem.Icone
+                      Color: =If(ThisItem.Tela = scrMuretas, nfAzul, nfTexto)
+                      Width: =24
+                      Height: =24
+                      TabIndex: =-1
+                      X: =If(nfMenuLargo, 12, (Parent.TemplateWidth - 24) / 2)
+                      Y: =If(nfMenuLargo, 10, 8)
+                - lblMenuLatMur:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: =ThisItem.Texto
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =If(nfMenuLargo, 11.25, 9)
+                      FontWeight: =If(ThisItem.Tela = scrMuretas, FontWeight.Semibold, FontWeight.Normal)
+                      Color: =If(ThisItem.Tela = scrMuretas, nfAzul, nfTexto)
+                      X: =If(nfMenuLargo, 48, 0)
+                      Y: =If(nfMenuLargo, 0, 34)
+                      Width: =If(nfMenuLargo, Parent.TemplateWidth - 60, Parent.TemplateWidth)
+                      Height: =If(nfMenuLargo, 44, 18)
+                      Align: =If(nfMenuLargo, Align.Left, Align.Center)
+                - btnMenuLatMur:
+                    Control: Classic/Button@2.2.0
+                    Properties:
+                      Text: =""
+                      X: =0
+                      Y: =0
+                      Width: =Parent.TemplateWidth
+                      Height: =If(nfMenuLargo, 44, 58)
+                      OnSelect: |-
+                        =Set(varMurDetalhe, false);
+                        Set(varInspTrecho, "");
+                        Set(varIniVista, "TUDO");
+                        Navigate(ThisItem.Tela, ScreenTransition.None)
+                      Fill: =RGBA(0, 0, 0, 0)
+                      HoverFill: =RGBA(17, 22, 61, 0.04)
+                      PressedFill: =RGBA(17, 22, 61, 0.08)
+                      Color: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      BorderColor: =RGBA(0, 0, 0, 0)
+                      HoverBorderColor: =RGBA(0, 0, 0, 0)
+                      PressedBorderColor: =RGBA(0, 0, 0, 0)
+                      FocusedBorderThickness: =3
+                      FocusedBorderColor: =nfMarinho
+                      AutoDisableOnSelect: =false
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      Tooltip: =ThisItem.Texto
+            - lblEspacoLatMur:
+                Control: Label@2.5.1
+                Properties:
+                  Text: =""
+                  Font: =nfFonte
+                  PaddingTop: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =0
+                  PaddingRight: =0
+                  VerticalAlign: =VerticalAlign.Middle
+                  TabIndex: =-1
+                  Wrap: =false
+                  Size: =10.5
+                  Color: =nfTextoSec
+                  FillPortions: =1
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+            - conUsuarioLatMur:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Horizontal
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =10
+                  Height: =40
+                  LayoutAlignItems: =LayoutAlignItems.Center
+                  LayoutJustifyContent: =If(nfMenuLargo, LayoutJustifyContent.Start, LayoutJustifyContent.Center)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - conAvatarLatMur:
+                    Control: GroupContainer@1.5.0
+                    Variant: ManualLayout
+                    Properties:
+                      DropShadow: =DropShadow.None
+                      Fill: =nfAzulClaro
+                      BorderThickness: =0
+                      RadiusTopLeft: =18
+                      RadiusTopRight: =18
+                      RadiusBottomLeft: =18
+                      RadiusBottomRight: =18
+                      Width: =36
+                      Height: =36
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Center
+                    Children:
+                    - lblAvatarLatMur:
+                        Control: Label@2.5.1
+                        Properties:
+                          Text: =nfIniciais
+                          Font: =nfFonte
+                          PaddingTop: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          PaddingRight: =0
+                          VerticalAlign: =VerticalAlign.Middle
+                          TabIndex: =-1
+                          Wrap: =false
+                          Size: =10.5
+                          FontWeight: =FontWeight.Semibold
+                          Color: =nfAzul
+                          X: =0
+                          Y: =0
+                          Width: =36
+                          Height: =36
+                          Align: =Align.Center
+                - conUsuarioLatTxtMur:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Vertical
+                      DropShadow: =DropShadow.None
+                      Fill: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      LayoutGap: =0
+                      Visible: =nfMenuLargo
+                      LayoutJustifyContent: =LayoutJustifyContent.Center
+                      FillPortions: =1
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - lblUsuarioLatMur:
+                        Control: Label@2.5.1
+                        Properties:
+                          Text: =nfNomeCurto
+                          Font: =nfFonte
+                          PaddingTop: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          PaddingRight: =0
+                          VerticalAlign: =VerticalAlign.Middle
+                          TabIndex: =-1
+                          Wrap: =false
+                          Size: =10.5
+                          FontWeight: =FontWeight.Semibold
+                          Color: =nfTexto
+                          Height: =20
+                          Tooltip: =Coalesce(varUsuario.Nome, nfEmail)
+                          FillPortions: =0
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+                    - lblPerfilLatMur:
+                        Control: Label@2.5.1
+                        Properties:
+                          Text: =nfNomePerfil
+                          Font: =nfFonte
+                          PaddingTop: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          PaddingRight: =0
+                          VerticalAlign: =VerticalAlign.Middle
+                          TabIndex: =-1
+                          Wrap: =false
+                          Size: =10.5
+                          Color: =nfTextoSec
+                          Height: =18
+                          FillPortions: =0
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+        - recLateralLinhaMur:
+            Control: Rectangle@2.3.0
+            Properties:
+              Fill: =nfLinha
+              BorderThickness: =0
+              TabIndex: =-1
+              Width: =1
+              Visible: =!nfCelular
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+        - conPrincipalMur:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =0
+              FillPortions: =1
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - conTopoMur:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Horizontal
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =0
+                  Visible: =nfCelular
+                  Height: =60
+                  LayoutJustifyContent: =LayoutJustifyContent.SpaceBetween
+                  LayoutAlignItems: =LayoutAlignItems.Center
+                  PaddingLeft: =Max(4, nfMargem - 12)
+                  PaddingRight: =nfMargem
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - imgLogoTopoMur:
+                    Control: Image@2.2.3
+                    Properties:
+                      Image: =MARCA_PREF_RGB
+                      ImagePosition: =ImagePosition.Fit
+                      TabIndex: =-1
+                      BorderThickness: =0
+                      AccessibleLabel: ="Logo"
+                      Width: =108
+                      Height: =52
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Center
+            - lblSemRedeMur:
+                Control: Label@2.5.1
+                Properties:
+                  Text: ="Sem conexão. Você pode olhar, mas para salvar espere a internet voltar."
+                  Font: =nfFonte
+                  PaddingTop: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =nfMargem
+                  PaddingRight: =nfMargem
+                  VerticalAlign: =VerticalAlign.Middle
+                  TabIndex: =-1
+                  Wrap: =true
+                  Size: =10.5
+                  FontWeight: =FontWeight.Semibold
+                  Color: =nfVermelhoTexto
+                  Visible: =nfSemRede
+                  Fill: =nfVermelhoFundo
+                  Height: =If(nfCelular, 60, 40)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+            - lblAvisoBaseMur:
+                Control: Label@2.5.1
+                Properties:
+                  Text: '="Seu e-mail (" & varUsuario.Email & ") não está na base de funcionários: os lançamentos vão sem matrícula. Seu perfil aqui é " & nfNomePerfil & "."'
+                  Font: =nfFonte
+                  PaddingTop: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =nfMargem
+                  PaddingRight: =nfMargem
+                  VerticalAlign: =VerticalAlign.Middle
+                  TabIndex: =-1
+                  Wrap: =true
+                  Size: =10.5
+                  Color: =nfAmbarTexto
+                  Visible: =!IsBlank(varUsuario) && !varUsuario.NaBase
+                  Fill: =nfAmbarFundo
+                  Height: =If(nfCelular, 60, 36)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+            - conConteudoMur:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =14
+                  PaddingTop: =If(nfCelular, 4, 28)
+                  PaddingBottom: =20
+                  PaddingLeft: =nfMargem
+                  PaddingRight: =nfMargem
+                  FillPortions: =1
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - conTitMur:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Horizontal
+                      DropShadow: =DropShadow.None
+                      Fill: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      LayoutGap: =12
+                      Height: =62
+                      LayoutAlignItems: =LayoutAlignItems.Center
+                      Visible: =(nfDuasColunas || !varMurDetalhe)
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - conTitTxtMur:
+                        Control: GroupContainer@1.5.0
+                        Variant: AutoLayout
+                        Properties:
+                          LayoutDirection: =LayoutDirection.Vertical
+                          DropShadow: =DropShadow.None
+                          Fill: =RGBA(0, 0, 0, 0)
+                          BorderThickness: =0
+                          LayoutGap: =0
+                          Height: =62
+                          FillPortions: =1
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Center
+                        Children:
+                        - lblTituloMur:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: ="Muretas"
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =22.5
+                              FontWeight: =FontWeight.Bold
+                              Color: =nfMarinho
+                              Height: =40
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                        - lblSubMur:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: '=If(varCarregando, "Atualizando…", If(CountRows(colMur) >= 2000, "Atenção: a lista passou de 2.000 e pode faltar mureta. Avise o administrador.", CountRows(nfMur) & " muretas em " & CountRows(nfSalas) & " salas"))'
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =11.25
+                              Color: =nfTextoSec
+                              Height: =22
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                - conFiltrosMur:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Horizontal
+                      DropShadow: =DropShadow.None
+                      Fill: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      LayoutGap: =10
+                      Height: =44
+                      Visible: =(nfDuasColunas || !varMurDetalhe)
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - conBuscaMur:
+                        Control: GroupContainer@1.5.0
+                        Variant: AutoLayout
+                        Properties:
+                          LayoutDirection: =LayoutDirection.Horizontal
+                          DropShadow: =DropShadow.None
+                          Fill: =nfSuperficie
+                          BorderThickness: =0
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          LayoutGap: =6
+                          Height: =44
+                          LayoutAlignItems: =LayoutAlignItems.Center
+                          PaddingRight: =4
+                          PaddingLeft: =12
+                          FillPortions: =1
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+                        Children:
+                        - icoBuscaMur:
+                            Control: Classic/Icon@2.5.0
+                            Properties:
+                              Icon: =Icon.Search
+                              Color: =nfTextoSec
+                              Width: =18
+                              Height: =18
+                              TabIndex: =-1
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Center
+                        - txtBuscaMur:
+                            Control: Classic/TextInput@2.3.2
+                            Properties:
+                              HintText: =If(nfCelular, "Nº do forno ou sala", "Digite o forno, a sala ou a situação")
+                              Default: =""
+                              Font: =nfFonte
+                              Size: =12
+                              Color: =nfTexto
+                              Height: =44
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderColor: =nfAzul
+                              FocusedBorderThickness: =2
+                              PaddingLeft: =4
+                              PaddingRight: =14
+                              DisabledFill: =nfFundo
+                              DisabledColor: =nfTextoSec
+                              DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              AccessibleLabel: ="Buscar mureta"
+                              FillPortions: =1
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Center
+                              Clear: =true
+                              DelayOutput: =true
+                    - btnLimpaPcMur:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: ="Limpar filtros"
+                          OnSelect: |-
+                            =Set(varFiltroSit, "TODAS");
+                            Set(varFiltroSala, "TODAS");
+                            Set(varPagMur, {N: 1, K: ""});
+                            Reset(txtBuscaMur)
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =FontWeight.Semibold
+                          Height: =44
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          DisabledFill: =nfDesab
+                          DisabledColor: =nfTextoTer
+                          DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                          AutoDisableOnSelect: =false
+                          HoverColor: =nfAzul
+                          PressedColor: =nfAzul
+                          PaddingTop: =0
+                          PaddingRight: =6
+                          PaddingBottom: =0
+                          PaddingLeft: =6
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          Fill: =nfSuperficie
+                          Color: =nfAzul
+                          HoverFill: =nfAzulClaro
+                          PressedFill: =nfAzulClaroForte
+                          Width: =140
+                          Visible: =nfDuasColunas && (varFiltroSit <> "TODAS" || varFiltroSala <> "TODAS" || !IsBlank(Trim(txtBuscaMur.Text)))
+                          FillPortions: =0
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Center
+                    - btnHistMur:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: =If(nfCelular, "Histórico", "Histórico de mudanças")
+                          OnSelect: =Navigate(scrHistorico, ScreenTransition.None)
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =FontWeight.Semibold
+                          Height: =44
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          DisabledFill: =nfDesab
+                          DisabledColor: =nfTextoTer
+                          DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                          AutoDisableOnSelect: =true
+                          HoverColor: =nfAzul
+                          PressedColor: =nfAzul
+                          PaddingTop: =0
+                          PaddingRight: =8
+                          PaddingBottom: =0
+                          PaddingLeft: =8
+                          RadiusTopLeft: =14
+                          RadiusTopRight: =14
+                          RadiusBottomLeft: =14
+                          RadiusBottomRight: =14
+                          Fill: =nfSuperficie
+                          Color: =nfAzul
+                          HoverFill: =nfAzulClaro
+                          PressedFill: =nfAzulClaroForte
+                          Width: =If(nfCelular, 104, 190)
+                          FillPortions: =0
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Center
+                - conFiltroBarMur:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Horizontal
+                      DropShadow: =DropShadow.None
+                      Fill: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      LayoutGap: =8
+                      Height: =44
+                      Visible: =(nfDuasColunas || !varMurDetalhe) && !nfDuasColunas
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - btnAbreFiltroMur:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: '="Filtrar: " & If(varFiltroSala = "TODAS", "todas as salas", varFiltroSala) & ", " & Switch(varFiltroSit, "TODAS", "todas as situações", "QUEBRADA", "quebradas", "PARCIAL", "parciais", "OK", "OK", "sem registro")'
+                          OnSelect: '=UpdateContext({locFolha: "FILTRO"})'
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =FontWeight.Semibold
+                          Height: =44
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          DisabledFill: =nfDesab
+                          DisabledColor: =nfTextoTer
+                          DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                          AutoDisableOnSelect: =true
+                          HoverColor: =nfAzul
+                          PressedColor: =nfAzul
+                          PaddingTop: =0
+                          PaddingRight: =8
+                          PaddingBottom: =0
+                          PaddingLeft: =8
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          Fill: =nfAzulClaro
+                          Color: =nfAzul
+                          HoverFill: =nfAzulClaroHover
+                          PressedFill: =nfAzulClaroForte
+                          Visible: =!nfDuasColunas
+                          FillPortions: =1
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Center
+                    - btnLimpaMur:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: ="Limpar"
+                          OnSelect: |-
+                            =Set(varFiltroSit, "TODAS");
+                            Set(varFiltroSala, "TODAS");
+                            Set(varPagMur, {N: 1, K: ""});
+                            Reset(txtBuscaMur)
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =FontWeight.Semibold
+                          Height: =44
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          DisabledFill: =nfDesab
+                          DisabledColor: =nfTextoTer
+                          DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                          AutoDisableOnSelect: =false
+                          HoverColor: =nfAzul
+                          PressedColor: =nfAzul
+                          PaddingTop: =0
+                          PaddingRight: =6
+                          PaddingBottom: =0
+                          PaddingLeft: =6
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          Fill: =nfSuperficie
+                          Color: =nfAzul
+                          HoverFill: =nfAzulClaro
+                          PressedFill: =nfAzulClaroForte
+                          Width: =84
+                          Visible: =(varFiltroSit <> "TODAS" || varFiltroSala <> "TODAS" || !IsBlank(Trim(txtBuscaMur.Text)))
+                          FillPortions: =0
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Center
+                - galFiltroSalaMur:
+                    Control: Gallery@2.15.0
+                    Variant: Vertical
+                    Properties:
+                      Items: =colFiltroSala
+                      TemplatePadding: =0
+                      ShowScrollbar: =false
+                      BorderThickness: =0
+                      Fill: =RGBA(0, 0, 0, 0)
+                      TabIndex: =0
+                      TemplateSize: =52
+                      AccessibleLabel: ="Filtrar por sala"
+                      WrapCount: =Max(1, CountRows(colFiltroSala))
+                      Height: =RoundUp(CountRows(colFiltroSala) / (Max(1, CountRows(colFiltroSala))), 0) * 52
+                      Visible: =nfDuasColunas
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Start
+                      Width: =Min(nfLargConteudo, (Max(1, CountRows(colFiltroSala))) * 118)
+                    Children:
+                    - btnFiltroSalaMur:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: =If(ThisItem.Id = "TODAS", "Todas", ThisItem.Texto)
+                          OnSelect: =Set(varFiltroSala, ThisItem.Id)
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =If(varFiltroSala = ThisItem.Id, FontWeight.Semibold, FontWeight.Normal)
+                          Fill: =If(varFiltroSala = ThisItem.Id, nfAzul, nfSuperficie)
+                          Color: =If(varFiltroSala = ThisItem.Id, Color.White, nfTexto)
+                          HoverFill: =If(varFiltroSala = ThisItem.Id, nfAzulEscuro, nfAzulClaro)
+                          HoverColor: =If(varFiltroSala = ThisItem.Id, Color.White, nfTexto)
+                          PressedFill: =nfMarinho
+                          PressedColor: =Color.White
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          AutoDisableOnSelect: =false
+                          X: =0
+                          Y: =0
+                          Width: =Parent.TemplateWidth - 6
+                          Height: =44
+                          PaddingTop: =0
+                          PaddingRight: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          RadiusTopLeft: =14
+                          RadiusTopRight: =14
+                          RadiusBottomLeft: =14
+                          RadiusBottomRight: =14
+                - galFiltroSitMur:
+                    Control: Gallery@2.15.0
+                    Variant: Vertical
+                    Properties:
+                      Items: |-
+                        =With({b: Filter(nfMur, varFiltroSala = "TODAS" || CodSala = varFiltroSala)}, Table(
+                            {Id: "TODAS", Texto: "Todas"},
+                            {Id: "QUEBRADA", Texto: "Quebradas · " & CountRows(Filter(b, Situacao = "QUEBRADA"))},
+                            {Id: "PARCIAL", Texto: "Parciais · " & CountRows(Filter(b, Situacao = "PARCIAL"))},
+                            {Id: "SEM_REGISTRO", Texto: "Sem registro · " & CountRows(Filter(b, Situacao <> "QUEBRADA" && Situacao <> "PARCIAL" && Situacao <> "OK"))},
+                            {Id: "OK", Texto: "OK · " & CountRows(Filter(b, Situacao = "OK"))}
+                        ))
+                      TemplatePadding: =0
+                      ShowScrollbar: =false
+                      BorderThickness: =0
+                      Fill: =RGBA(0, 0, 0, 0)
+                      TabIndex: =0
+                      TemplateSize: =52
+                      AccessibleLabel: ="Filtrar por situação"
+                      WrapCount: =5
+                      Height: =RoundUp(5 / (5), 0) * 52
+                      Visible: =nfDuasColunas
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Start
+                      Width: =Min(nfLargConteudo, (5) * 158)
+                    Children:
+                    - btnFiltroSitMur:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: =ThisItem.Texto
+                          OnSelect: =Set(varFiltroSit, ThisItem.Id)
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =If(varFiltroSit = ThisItem.Id, FontWeight.Semibold, FontWeight.Normal)
+                          Fill: =If(varFiltroSit = ThisItem.Id, nfAzul, nfSuperficie)
+                          Color: =If(varFiltroSit = ThisItem.Id, Color.White, nfTexto)
+                          HoverFill: =If(varFiltroSit = ThisItem.Id, nfAzulEscuro, nfAzulClaro)
+                          HoverColor: =If(varFiltroSit = ThisItem.Id, Color.White, nfTexto)
+                          PressedFill: =nfMarinho
+                          PressedColor: =Color.White
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          AutoDisableOnSelect: =false
+                          X: =0
+                          Y: =0
+                          Width: =Parent.TemplateWidth - 6
+                          Height: =44
+                          PaddingTop: =0
+                          PaddingRight: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          RadiusTopLeft: =14
+                          RadiusTopRight: =14
+                          RadiusBottomLeft: =14
+                          RadiusBottomRight: =14
+                - conPainelMur:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Horizontal
+                      DropShadow: =DropShadow.None
+                      Fill: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      LayoutGap: =16
+                      FillPortions: =1
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - conListaMur:
+                        Control: GroupContainer@1.5.0
+                        Variant: ManualLayout
+                        Properties:
+                          DropShadow: =DropShadow.None
+                          Fill: =nfSuperficie
+                          BorderThickness: =0
+                          RadiusTopLeft: =18
+                          RadiusTopRight: =18
+                          RadiusBottomLeft: =18
+                          RadiusBottomRight: =18
+                          Visible: =(nfDuasColunas || !varMurDetalhe)
+                          Width: =nfLargLista
+                          FillPortions: =If(nfDuasColunas, 0, 1)
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+                        Children:
+                        - galMur:
+                            Control: Gallery@2.15.0
+                            Variant: Vertical
+                            Properties:
+                              Items: |-
+                                =With(
+                                    {t: Sort(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q)))), Switch(Situacao, "QUEBRADA", 1, "PARCIAL", 2, "OK", 4, 3) * 10000 + Forno)},
+                                    With(
+                                        {sz: If(CountRows(t) * 62 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 62, 0)))},
+                                        With(
+                                            {pg: Max(1, Min(If(varPagMur.K = varFiltroSala & varFiltroSit & txtBuscaMur.Text, Coalesce(varPagMur.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                            FirstN(LastN(t, CountRows(t) - (pg - 1) * sz), sz)
+                                        )
+                                    )
+                                )
+                              TemplatePadding: =0
+                              ShowScrollbar: =false
+                              BorderThickness: =0
+                              Fill: =RGBA(0, 0, 0, 0)
+                              TabIndex: =0
+                              TemplateSize: =62
+                              AccessibleLabel: ="Muretas"
+                              X: =0
+                              Y: =-1
+                              Width: =Parent.Width
+                              Height: =Parent.Height + 1
+                            Children:
+                            - conSelMur:
+                                Control: GroupContainer@1.5.0
+                                Variant: ManualLayout
+                                Properties:
+                                  DropShadow: =DropShadow.None
+                                  Fill: =If(nfDuasColunas && ThisItem.Forno = varForno, nfAzulClaro, RGBA(0, 0, 0, 0))
+                                  BorderThickness: =0
+                                  RadiusTopLeft: =12
+                                  RadiusTopRight: =12
+                                  RadiusBottomLeft: =12
+                                  RadiusBottomRight: =12
+                                  Width: =Parent.TemplateWidth - 12
+                                  Height: =Parent.TemplateHeight - 4
+                                  X: =6
+                                  Y: =2
+                            - recSepMur:
+                                Control: Rectangle@2.3.0
+                                Properties:
+                                  Fill: =nfLinha
+                                  BorderThickness: =0
+                                  TabIndex: =-1
+                                  X: =40
+                                  Y: =0
+                                  Width: =Parent.TemplateWidth - 40
+                                  Height: =1
+                            - conPontoMur:
+                                Control: GroupContainer@1.5.0
+                                Variant: ManualLayout
+                                Properties:
+                                  DropShadow: =DropShadow.None
+                                  Fill: =LookUp(nfSit, Id = Coalesce(ThisItem.Situacao, "SEM_REGISTRO")).Cor
+                                  BorderThickness: =0
+                                  RadiusTopLeft: =5
+                                  RadiusTopRight: =5
+                                  RadiusBottomLeft: =5
+                                  RadiusBottomRight: =5
+                                  Width: =10
+                                  Height: =10
+                                  X: =18
+                                  Y: =(Parent.TemplateHeight - 10) / 2
+                            - lblNomeMur:
+                                Control: Label@2.5.1
+                                Properties:
+                                  Text: ="Mureta " & ThisItem.Forno
+                                  Font: =nfFonte
+                                  PaddingTop: =0
+                                  PaddingBottom: =0
+                                  PaddingLeft: =0
+                                  PaddingRight: =0
+                                  VerticalAlign: =VerticalAlign.Middle
+                                  TabIndex: =-1
+                                  Wrap: =false
+                                  Size: =12
+                                  FontWeight: =FontWeight.Semibold
+                                  Color: =nfTexto
+                                  X: =40
+                                  Y: =10
+                                  Width: =Parent.TemplateWidth - 40 - 36
+                                  Height: =22
+                            - lblSitMur:
+                                Control: Label@2.5.1
+                                Properties:
+                                  Text: =LookUp(nfSit, Id = Coalesce(ThisItem.Situacao, "SEM_REGISTRO")).Texto & " · " & ThisItem.CodSala & If(nfCelular, " · ", " · trecho ") & Substitute(ThisItem.Trecho, "-", "–")
+                                  Font: =nfFonte
+                                  PaddingTop: =0
+                                  PaddingBottom: =0
+                                  PaddingLeft: =0
+                                  PaddingRight: =0
+                                  VerticalAlign: =VerticalAlign.Middle
+                                  TabIndex: =-1
+                                  Wrap: =false
+                                  Size: =10.5
+                                  Color: =nfTextoSec
+                                  X: =40
+                                  Y: =32
+                                  Width: =Parent.TemplateWidth - 40 - 36
+                                  Height: =20
+                            - icoChevMur:
+                                Control: Classic/Icon@2.5.0
+                                Properties:
+                                  Icon: =Icon.ChevronRight
+                                  Color: =nfTextoTer
+                                  Width: =18
+                                  Height: =18
+                                  TabIndex: =-1
+                                  X: =Parent.TemplateWidth - 26
+                                  Y: =(Parent.TemplateHeight - 18) / 2
+                            - btnLinhaMur:
+                                Control: Classic/Button@2.2.0
+                                Properties:
+                                  Text: =""
+                                  X: =6
+                                  Y: =2
+                                  Width: =Parent.TemplateWidth - 12
+                                  Height: =Parent.TemplateHeight - 4
+                                  OnSelect: |-
+                                    =Set(varForno, ThisItem.Forno);
+                                    Set(varSalaMov, ThisItem.CodSala);
+                                    Set(varSala, ThisItem.CodSala);
+                                    Set(varMurDetalhe, true);
+                                    ClearCollect(colMovMur, FirstN(Sort(Filter(lstMovimentacoes, CodSala = varSalaMov && Forno = varForno), DataHoraMov, SortOrder.Descending), 20))
+                                  Fill: =RGBA(0, 0, 0, 0)
+                                  HoverFill: =RGBA(17, 22, 61, 0.04)
+                                  PressedFill: =RGBA(17, 22, 61, 0.08)
+                                  Color: =RGBA(0, 0, 0, 0)
+                                  BorderThickness: =0
+                                  BorderColor: =RGBA(0, 0, 0, 0)
+                                  HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                  PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                  FocusedBorderThickness: =3
+                                  FocusedBorderColor: =nfMarinho
+                                  AutoDisableOnSelect: =false
+                                  RadiusTopLeft: =12
+                                  RadiusTopRight: =12
+                                  RadiusBottomLeft: =12
+                                  RadiusBottomRight: =12
+                                  Tooltip: ="Abrir mureta " & ThisItem.Forno
+                        - recPagMur:
+                            Control: Rectangle@2.3.0
+                            Properties:
+                              Fill: =nfLinha
+                              BorderThickness: =0
+                              TabIndex: =-1
+                              X: =0
+                              Y: =Parent.Height - 60
+                              Width: =Parent.Width
+                              Height: =1
+                              Visible: '=CountRows(Sort(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q)))), Switch(Situacao, "QUEBRADA", 1, "PARCIAL", 2, "OK", 4, 3) * 10000 + Forno)) * 62 > Parent.Height'
+                        - btnPagAntMur:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: ="‹ Anteriores"
+                              OnSelect: |-
+                                =With(
+                                    {t: Sort(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q)))), Switch(Situacao, "QUEBRADA", 1, "PARCIAL", 2, "OK", 4, 3) * 10000 + Forno)},
+                                    With(
+                                        {sz: If(CountRows(t) * 62 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 62, 0)))},
+                                        With(
+                                            {pg: Max(1, Min(If(varPagMur.K = varFiltroSala & varFiltroSit & txtBuscaMur.Text, Coalesce(varPagMur.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                            Set(varPagMur, {N: pg - 1, K: varFiltroSala & varFiltroSit & txtBuscaMur.Text})
+                                        )
+                                    )
+                                )
+                              Font: =nfFonte
+                              Size: =10.5
+                              FontWeight: =FontWeight.Semibold
+                              Height: =44
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =3
+                              FocusedBorderColor: =nfMarinho
+                              DisabledFill: =nfDesab
+                              DisabledColor: =nfTextoTer
+                              DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                              AutoDisableOnSelect: =false
+                              HoverColor: =nfAzul
+                              PressedColor: =nfAzul
+                              PaddingTop: =0
+                              PaddingRight: =4
+                              PaddingBottom: =0
+                              PaddingLeft: =4
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              Fill: =nfAzulClaro
+                              Color: =nfAzul
+                              HoverFill: =nfAzulClaroHover
+                              PressedFill: =nfAzulClaroForte
+                              X: =8
+                              Y: =Parent.Height - 52
+                              Width: =If(Parent.Width < 420, 96, 120)
+                              DisplayMode: |-
+                                =If(With(
+                                    {t: Sort(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q)))), Switch(Situacao, "QUEBRADA", 1, "PARCIAL", 2, "OK", 4, 3) * 10000 + Forno)},
+                                    With(
+                                        {sz: If(CountRows(t) * 62 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 62, 0)))},
+                                        With(
+                                            {pg: Max(1, Min(If(varPagMur.K = varFiltroSala & varFiltroSit & txtBuscaMur.Text, Coalesce(varPagMur.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                            pg > 1
+                                        )
+                                    )
+                                ), DisplayMode.Edit, DisplayMode.Disabled)
+                              Visible: '=CountRows(Sort(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q)))), Switch(Situacao, "QUEBRADA", 1, "PARCIAL", 2, "OK", 4, 3) * 10000 + Forno)) * 62 > Parent.Height'
+                        - lblPagMur:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: |-
+                                =With(
+                                    {t: Sort(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q)))), Switch(Situacao, "QUEBRADA", 1, "PARCIAL", 2, "OK", 4, 3) * 10000 + Forno)},
+                                    With(
+                                        {sz: If(CountRows(t) * 62 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 62, 0)))},
+                                        With(
+                                            {pg: Max(1, Min(If(varPagMur.K = varFiltroSala & varFiltroSit & txtBuscaMur.Text, Coalesce(varPagMur.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                            ((pg - 1) * sz + 1) & "–" & Min(CountRows(t), pg * sz) & " de " & CountRows(t)
+                                        )
+                                    )
+                                )
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =10.5
+                              Color: =nfTexto
+                              X: =If(Parent.Width < 420, 106, 132)
+                              Y: =Parent.Height - 52
+                              Width: =Parent.Width - 2 * If(Parent.Width < 420, 106, 132)
+                              Height: =44
+                              Align: =Align.Center
+                              Visible: '=CountRows(Sort(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q)))), Switch(Situacao, "QUEBRADA", 1, "PARCIAL", 2, "OK", 4, 3) * 10000 + Forno)) * 62 > Parent.Height'
+                        - btnPagProMur:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: ="Próximas ›"
+                              OnSelect: |-
+                                =With(
+                                    {t: Sort(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q)))), Switch(Situacao, "QUEBRADA", 1, "PARCIAL", 2, "OK", 4, 3) * 10000 + Forno)},
+                                    With(
+                                        {sz: If(CountRows(t) * 62 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 62, 0)))},
+                                        With(
+                                            {pg: Max(1, Min(If(varPagMur.K = varFiltroSala & varFiltroSit & txtBuscaMur.Text, Coalesce(varPagMur.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                            Set(varPagMur, {N: pg + 1, K: varFiltroSala & varFiltroSit & txtBuscaMur.Text})
+                                        )
+                                    )
+                                )
+                              Font: =nfFonte
+                              Size: =10.5
+                              FontWeight: =FontWeight.Semibold
+                              Height: =44
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =3
+                              FocusedBorderColor: =nfMarinho
+                              DisabledFill: =nfDesab
+                              DisabledColor: =nfTextoTer
+                              DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                              AutoDisableOnSelect: =false
+                              HoverColor: =nfAzul
+                              PressedColor: =nfAzul
+                              PaddingTop: =0
+                              PaddingRight: =4
+                              PaddingBottom: =0
+                              PaddingLeft: =4
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              Fill: =nfAzulClaro
+                              Color: =nfAzul
+                              HoverFill: =nfAzulClaroHover
+                              PressedFill: =nfAzulClaroForte
+                              X: =Parent.Width - Self.Width - 8
+                              Y: =Parent.Height - 52
+                              Width: =If(Parent.Width < 420, 96, 120)
+                              DisplayMode: |-
+                                =If(With(
+                                    {t: Sort(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q)))), Switch(Situacao, "QUEBRADA", 1, "PARCIAL", 2, "OK", 4, 3) * 10000 + Forno)},
+                                    With(
+                                        {sz: If(CountRows(t) * 62 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 62, 0)))},
+                                        With(
+                                            {pg: Max(1, Min(If(varPagMur.K = varFiltroSala & varFiltroSit & txtBuscaMur.Text, Coalesce(varPagMur.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                            pg * sz < CountRows(t)
+                                        )
+                                    )
+                                ), DisplayMode.Edit, DisplayMode.Disabled)
+                              Visible: '=CountRows(Sort(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q)))), Switch(Situacao, "QUEBRADA", 1, "PARCIAL", 2, "OK", 4, 3) * 10000 + Forno)) * 62 > Parent.Height'
+                        - conVazioMur:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Vertical
+                              DropShadow: =DropShadow.None
+                              Fill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              LayoutGap: =4
+                              X: =0
+                              Y: =0
+                              Width: =Parent.Width
+                              Height: =Parent.Height
+                              Visible: '=IsEmpty(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q)))))'
+                              LayoutJustifyContent: =LayoutJustifyContent.Center
+                            Children:
+                            - lblVazioMur:
+                                Control: Label@2.5.1
+                                Properties:
+                                  Text: =If(varCarregando, "Carregando…", IsEmpty(nfMur), "Nenhuma mureta na lista", "Não encontrei essa mureta")
+                                  Font: =nfFonte
+                                  PaddingTop: =0
+                                  PaddingBottom: =0
+                                  PaddingLeft: =0
+                                  PaddingRight: =0
+                                  VerticalAlign: =VerticalAlign.Middle
+                                  TabIndex: =-1
+                                  Wrap: =false
+                                  Size: =12
+                                  FontWeight: =FontWeight.Semibold
+                                  Color: =nfTexto
+                                  Align: =Align.Center
+                                  Height: =24
+                                  FillPortions: =0
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                                  AlignInContainer: =AlignInContainer.Stretch
+                            - lblVazioSubMur:
+                                Control: Label@2.5.1
+                                Properties:
+                                  Text: =If(varCarregando, "", IsEmpty(nfMur), "Avise o administrador do app.", "Confira o número ou toque em Limpar.")
+                                  Font: =nfFonte
+                                  PaddingTop: =0
+                                  PaddingBottom: =0
+                                  PaddingLeft: =0
+                                  PaddingRight: =0
+                                  VerticalAlign: =VerticalAlign.Middle
+                                  TabIndex: =-1
+                                  Wrap: =false
+                                  Size: =10.5
+                                  Color: =nfTextoSec
+                                  Align: =Align.Center
+                                  Height: =20
+                                  FillPortions: =0
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                                  AlignInContainer: =AlignInContainer.Stretch
+                    - conDetMur:
+                        Control: GroupContainer@1.5.0
+                        Variant: AutoLayout
+                        Properties:
+                          LayoutDirection: =LayoutDirection.Vertical
+                          DropShadow: =DropShadow.None
+                          Fill: =If(nfDuasColunas, nfSuperficie, RGBA(0, 0, 0, 0))
+                          BorderThickness: =0
+                          RadiusTopLeft: =18
+                          RadiusTopRight: =18
+                          RadiusBottomLeft: =18
+                          RadiusBottomRight: =18
+                          LayoutGap: =14
+                          Visible: =(nfDuasColunas || varMurDetalhe)
+                          LayoutOverflowY: =LayoutOverflow.Scroll
+                          PaddingTop: =If(nfDuasColunas, 24, 0)
+                          PaddingBottom: =24
+                          PaddingLeft: =If(nfDuasColunas, 24, 0)
+                          PaddingRight: =If(nfDuasColunas, 24, 0)
+                          FillPortions: =1
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+                        Children:
+                        - btnVoltarMur:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: ="‹ Muretas"
+                              OnSelect: =Set(varMurDetalhe, false)
+                              Font: =nfFonte
+                              Size: =12
+                              FontWeight: =FontWeight.Semibold
+                              Height: =44
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =3
+                              FocusedBorderColor: =nfMarinho
+                              DisabledFill: =nfDesab
+                              DisabledColor: =nfTextoTer
+                              DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                              AutoDisableOnSelect: =true
+                              HoverColor: =nfAzul
+                              PressedColor: =nfAzul
+                              PaddingTop: =0
+                              PaddingRight: =4
+                              PaddingBottom: =0
+                              PaddingLeft: =4
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              Fill: =RGBA(0, 0, 0, 0)
+                              Color: =nfAzul
+                              HoverFill: =nfAzulClaro
+                              PressedFill: =nfAzulClaroForte
+                              Width: =130
+                              Visible: =!nfDuasColunas
+                              Align: =Align.Left
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Start
+                        - conNadaMur:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Vertical
+                              DropShadow: =DropShadow.None
+                              Fill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              LayoutGap: =8
+                              Height: =200
+                              LayoutJustifyContent: =LayoutJustifyContent.Center
+                              Visible: =IsBlank(nfMurSel)
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                            Children:
+                            - icoNadaMur:
+                                Control: Classic/Icon@2.5.0
+                                Properties:
+                                  Icon: =Icon.DetailList
+                                  Color: =nfTextoTer
+                                  Width: =40
+                                  Height: =40
+                                  TabIndex: =-1
+                                  FillPortions: =0
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                                  AlignInContainer: =AlignInContainer.Center
+                            - lblNadaMur:
+                                Control: Label@2.5.1
+                                Properties:
+                                  Text: ="Escolha uma mureta na lista"
+                                  Font: =nfFonte
+                                  PaddingTop: =0
+                                  PaddingBottom: =0
+                                  PaddingLeft: =0
+                                  PaddingRight: =0
+                                  VerticalAlign: =VerticalAlign.Middle
+                                  TabIndex: =-1
+                                  Wrap: =false
+                                  Size: =12.75
+                                  FontWeight: =FontWeight.Semibold
+                                  Color: =nfTexto
+                                  Align: =Align.Center
+                                  Height: =26
+                                  FillPortions: =0
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                                  AlignInContainer: =AlignInContainer.Stretch
+                            - lblNadaSubMur:
+                                Control: Label@2.5.1
+                                Properties:
+                                  Text: ="A situação, o trecho e as últimas mudanças aparecem aqui."
+                                  Font: =nfFonte
+                                  PaddingTop: =0
+                                  PaddingBottom: =0
+                                  PaddingLeft: =0
+                                  PaddingRight: =0
+                                  VerticalAlign: =VerticalAlign.Middle
+                                  TabIndex: =-1
+                                  Wrap: =false
+                                  Size: =10.5
+                                  Color: =nfTextoSec
+                                  Align: =Align.Center
+                                  Height: =20
+                                  FillPortions: =0
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                                  AlignInContainer: =AlignInContainer.Stretch
+                        - conCabMur:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Vertical
+                              DropShadow: =DropShadow.None
+                              Fill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              LayoutGap: =6
+                              Height: =26 + 6 + 32 + 6 + 20
+                              Visible: =!IsBlank(nfMurSel)
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                            Children:
+                            - conPilulaMur:
+                                Control: GroupContainer@1.5.0
+                                Variant: AutoLayout
+                                Properties:
+                                  LayoutDirection: =LayoutDirection.Horizontal
+                                  DropShadow: =DropShadow.None
+                                  Fill: =LookUp(nfSit, Id = Coalesce(nfMurSel.Situacao, "SEM_REGISTRO")).Fundo
+                                  BorderThickness: =0
+                                  RadiusTopLeft: =13
+                                  RadiusTopRight: =13
+                                  RadiusBottomLeft: =13
+                                  RadiusBottomRight: =13
+                                  LayoutGap: =0
+                                  Width: =If(Coalesce(nfMurSel.Situacao, "SEM_REGISTRO") = "SEM_REGISTRO", 116, 92)
+                                  Height: =26
+                                  LayoutAlignItems: =LayoutAlignItems.Center
+                                  FillPortions: =0
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                                  AlignInContainer: =AlignInContainer.Start
+                                Children:
+                                - lblPilulaMur:
+                                    Control: Label@2.5.1
+                                    Properties:
+                                      Text: =LookUp(nfSit, Id = Coalesce(nfMurSel.Situacao, "SEM_REGISTRO")).Texto
+                                      Font: =nfFonte
+                                      PaddingTop: =0
+                                      PaddingBottom: =0
+                                      PaddingLeft: =0
+                                      PaddingRight: =0
+                                      VerticalAlign: =VerticalAlign.Middle
+                                      TabIndex: =-1
+                                      Wrap: =false
+                                      Size: =10.5
+                                      FontWeight: =FontWeight.Semibold
+                                      Color: =LookUp(nfSit, Id = Coalesce(nfMurSel.Situacao, "SEM_REGISTRO")).CorTexto
+                                      Align: =Align.Center
+                                      Height: =26
+                                      FillPortions: =1
+                                      LayoutMinWidth: =0
+                                      LayoutMinHeight: =0
+                                      AlignInContainer: =AlignInContainer.Center
+                            - lblDetTitMur:
+                                Control: Label@2.5.1
+                                Properties:
+                                  Text: ="Mureta " & varForno
+                                  Font: =nfFonte
+                                  PaddingTop: =0
+                                  PaddingBottom: =0
+                                  PaddingLeft: =0
+                                  PaddingRight: =0
+                                  VerticalAlign: =VerticalAlign.Middle
+                                  TabIndex: =-1
+                                  Wrap: =false
+                                  Size: =18
+                                  FontWeight: =FontWeight.Bold
+                                  Color: =nfMarinho
+                                  Height: =32
+                                  FillPortions: =0
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                                  AlignInContainer: =AlignInContainer.Stretch
+                            - lblDetSubMur:
+                                Control: Label@2.5.1
+                                Properties:
+                                  Text: =nfMurSel.CodSala & If(nfCelular, " · forno ", " · embaixo do forno ") & varForno & " · trecho " & Substitute(nfMurSel.Trecho, "-", "–") & If(IsBlank(nfMurSel.DataSituacao) || App.Width < 1280, "", " · assim desde " & Text(nfMurSel.DataSituacao, "dd/mm/yyyy"))
+                                  Font: =nfFonte
+                                  PaddingTop: =0
+                                  PaddingBottom: =0
+                                  PaddingLeft: =0
+                                  PaddingRight: =0
+                                  VerticalAlign: =VerticalAlign.Middle
+                                  TabIndex: =-1
+                                  Wrap: =false
+                                  Size: =10.5
+                                  Color: =nfTextoSec
+                                  Height: =20
+                                  FillPortions: =0
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                                  AlignInContainer: =AlignInContainer.Stretch
+                        - conConsultaMur:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Horizontal
+                              DropShadow: =DropShadow.None
+                              Fill: =If(nfDuasColunas, nfCampo, nfSuperficie)
+                              BorderThickness: =0
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              LayoutGap: =0
+                              LayoutAlignItems: =LayoutAlignItems.Stretch
+                              PaddingTop: =8
+                              PaddingRight: =14
+                              PaddingBottom: =8
+                              PaddingLeft: =14
+                              Height: =If(nfCelular, 64, 56)
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                              Visible: =!IsBlank(nfMurSel) && !nfPodeLancar
+                            Children:
+                            - lblConsultaMur:
+                                Control: Label@2.5.1
+                                Properties:
+                                  Text: '="Seu perfil nessa sala é " & If(varPerfil = "LANCADOR", "Consulta", nfNomePerfil) & ": dá para ver, mas não lançar."'
+                                  Font: =nfFonte
+                                  PaddingTop: =0
+                                  PaddingBottom: =0
+                                  PaddingLeft: =0
+                                  PaddingRight: =0
+                                  VerticalAlign: =VerticalAlign.Middle
+                                  TabIndex: =-1
+                                  Wrap: =true
+                                  Size: =10.5
+                                  Color: =nfTexto
+                                  FillPortions: =1
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                                  AlignInContainer: =AlignInContainer.Stretch
+                        - conAcoesMur:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Horizontal
+                              DropShadow: =DropShadow.None
+                              Fill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              LayoutGap: =8
+                              Height: =48
+                              Visible: =!IsBlank(nfMurSel)
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                            Children:
+                            - btnMudarMur:
+                                Control: Classic/Button@2.2.0
+                                Properties:
+                                  Text: ="Mudar situação"
+                                  OnSelect: |-
+                                    =Set(varMurSel, LookUp(colMur, Forno = varForno));
+                                    UpdateContext({locFolha: "MUD", locNova: "", locTeclado: false});
+                                    Reset(txtObsMur)
+                                  Font: =nfFonte
+                                  Size: =12
+                                  FontWeight: =FontWeight.Semibold
+                                  Height: =48
+                                  BorderThickness: =0
+                                  BorderColor: =RGBA(0, 0, 0, 0)
+                                  HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                  PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                  FocusedBorderThickness: =3
+                                  FocusedBorderColor: =nfMarinho
+                                  DisabledFill: =nfDesab
+                                  DisabledColor: =nfTextoTer
+                                  DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                                  AutoDisableOnSelect: =true
+                                  HoverColor: =Color.White
+                                  PressedColor: =Color.White
+                                  PaddingTop: =0
+                                  PaddingRight: =8
+                                  PaddingBottom: =0
+                                  PaddingLeft: =8
+                                  RadiusTopLeft: =14
+                                  RadiusTopRight: =14
+                                  RadiusBottomLeft: =14
+                                  RadiusBottomRight: =14
+                                  Fill: =nfAzul
+                                  Color: =Color.White
+                                  HoverFill: =nfAzulEscuro
+                                  PressedFill: =nfMarinho
+                                  Visible: =nfPodeLancar
+                                  FillPortions: =1
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                                  AlignInContainer: =AlignInContainer.Center
+                            - btnVerMapaMur:
+                                Control: Classic/Button@2.2.0
+                                Properties:
+                                  Text: ="Ver no mapa"
+                                  OnSelect: |-
+                                    =Set(varSala, nfMurSel.CodSala);
+                                    Set(varLado, nfMurSel.Lado);
+                                    Set(varTrecho, nfMurSel.Trecho);
+                                    Set(varMapaPlanta, false);
+                                    Navigate(scrMapa, ScreenTransition.None)
+                                  Font: =nfFonte
+                                  Size: =12
+                                  FontWeight: =FontWeight.Semibold
+                                  Height: =48
+                                  BorderThickness: =0
+                                  BorderColor: =RGBA(0, 0, 0, 0)
+                                  HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                  PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                  FocusedBorderThickness: =3
+                                  FocusedBorderColor: =nfMarinho
+                                  DisabledFill: =nfDesab
+                                  DisabledColor: =nfTextoTer
+                                  DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                                  AutoDisableOnSelect: =true
+                                  HoverColor: =nfAzul
+                                  PressedColor: =nfAzul
+                                  PaddingTop: =0
+                                  PaddingRight: =8
+                                  PaddingBottom: =0
+                                  PaddingLeft: =8
+                                  RadiusTopLeft: =14
+                                  RadiusTopRight: =14
+                                  RadiusBottomLeft: =14
+                                  RadiusBottomRight: =14
+                                  Fill: =nfAzulClaro
+                                  Color: =nfAzul
+                                  HoverFill: =nfAzulClaroHover
+                                  PressedFill: =nfAzulClaroForte
+                                  FillPortions: =1
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                                  AlignInContainer: =AlignInContainer.Center
+                        - conAbaMur:
+                            Control: GroupContainer@1.5.0
+                            Variant: AutoLayout
+                            Properties:
+                              LayoutDirection: =LayoutDirection.Horizontal
+                              DropShadow: =DropShadow.None
+                              Fill: =nfSegmento
+                              BorderThickness: =0
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              LayoutGap: =2
+                              Height: =44
+                              LayoutAlignItems: =LayoutAlignItems.Center
+                              PaddingTop: =0
+                              PaddingRight: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              Visible: =!IsBlank(nfMurSel)
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                            Children:
+                            - btnAbaMurTre:
+                                Control: Classic/Button@2.2.0
+                                Properties:
+                                  Text: ="Vizinhas " & Substitute(nfMurSel.Trecho, "-", "–")
+                                  OnSelect: =Set(varAbaMur, "TRECHO")
+                                  Font: =nfFonte
+                                  Size: =10.5
+                                  FontWeight: =If(varAbaMur = "TRECHO", FontWeight.Semibold, FontWeight.Normal)
+                                  Fill: =If(varAbaMur = "TRECHO", nfAzul, RGBA(0, 0, 0, 0))
+                                  Color: =If(varAbaMur = "TRECHO", Color.White, nfTexto)
+                                  HoverFill: =If(varAbaMur = "TRECHO", nfAzulEscuro, RGBA(255, 255, 255, 0.55))
+                                  HoverColor: =If(varAbaMur = "TRECHO", Color.White, nfTexto)
+                                  PressedFill: =nfSuperficie
+                                  PressedColor: =nfTexto
+                                  BorderThickness: =0
+                                  BorderColor: =RGBA(0, 0, 0, 0)
+                                  HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                  PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                  FocusedBorderThickness: =3
+                                  FocusedBorderColor: =nfMarinho
+                                  AutoDisableOnSelect: =false
+                                  FillPortions: =1
+                                  Height: =44
+                                  AlignInContainer: =AlignInContainer.Center
+                                  PaddingTop: =0
+                                  PaddingRight: =4
+                                  PaddingBottom: =0
+                                  PaddingLeft: =4
+                                  RadiusTopLeft: =12
+                                  RadiusTopRight: =12
+                                  RadiusBottomLeft: =12
+                                  RadiusBottomRight: =12
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                            - btnAbaMurMud:
+                                Control: Classic/Button@2.2.0
+                                Properties:
+                                  Text: ="Últimas mudanças"
+                                  OnSelect: =Set(varAbaMur, "MUDANCAS")
+                                  Font: =nfFonte
+                                  Size: =10.5
+                                  FontWeight: =If(!(varAbaMur = "TRECHO"), FontWeight.Semibold, FontWeight.Normal)
+                                  Fill: =If(!(varAbaMur = "TRECHO"), nfAzul, RGBA(0, 0, 0, 0))
+                                  Color: =If(!(varAbaMur = "TRECHO"), Color.White, nfTexto)
+                                  HoverFill: =If(!(varAbaMur = "TRECHO"), nfAzulEscuro, RGBA(255, 255, 255, 0.55))
+                                  HoverColor: =If(!(varAbaMur = "TRECHO"), Color.White, nfTexto)
+                                  PressedFill: =nfSuperficie
+                                  PressedColor: =nfTexto
+                                  BorderThickness: =0
+                                  BorderColor: =RGBA(0, 0, 0, 0)
+                                  HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                  PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                  FocusedBorderThickness: =3
+                                  FocusedBorderColor: =nfMarinho
+                                  AutoDisableOnSelect: =false
+                                  FillPortions: =1
+                                  Height: =44
+                                  AlignInContainer: =AlignInContainer.Center
+                                  PaddingTop: =0
+                                  PaddingRight: =4
+                                  PaddingBottom: =0
+                                  PaddingLeft: =4
+                                  RadiusTopLeft: =12
+                                  RadiusTopRight: =12
+                                  RadiusBottomLeft: =12
+                                  RadiusBottomRight: =12
+                                  LayoutMinWidth: =0
+                                  LayoutMinHeight: =0
+                        - conGradeTrechoMur:
+                            Control: GroupContainer@1.5.0
+                            Variant: ManualLayout
+                            Properties:
+                              DropShadow: =DropShadow.None
+                              Fill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              Height: =RoundUp(CountRows(Sort(Filter(nfMur, CodSala = nfMurSel.CodSala && Trecho = nfMurSel.Trecho), Forno)) / If(nfLargDetalhe >= 820, 10, 5), 0) * 66 - 6
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                              Visible: =!IsBlank(nfMurSel) && varAbaMur = "TRECHO"
+                            Children:
+                            - galTrechoMur:
+                                Control: Gallery@2.15.0
+                                Variant: Vertical
+                                Properties:
+                                  Items: =Sort(Filter(nfMur, CodSala = nfMurSel.CodSala && Trecho = nfMurSel.Trecho), Forno)
+                                  TemplatePadding: =0
+                                  ShowScrollbar: =false
+                                  BorderThickness: =0
+                                  Fill: =RGBA(0, 0, 0, 0)
+                                  TabIndex: =0
+                                  TemplateSize: =66
+                                  AccessibleLabel: ="Muretas"
+                                  WrapCount: =If(nfLargDetalhe >= 820, 10, 5)
+                                  X: =-3
+                                  Y: =-3
+                                  Width: =Parent.Width + 6
+                                  Height: =Parent.Height + 6
+                                Children:
+                                - conCelTrechoMur:
+                                    Control: GroupContainer@1.5.0
+                                    Variant: ManualLayout
+                                    Properties:
+                                      DropShadow: =DropShadow.None
+                                      Fill: =LookUp(nfSit, Id = Coalesce(ThisItem.Situacao, "SEM_REGISTRO")).Fundo
+                                      BorderThickness: =If(ThisItem.Forno = varForno, 2, 0)
+                                      RadiusTopLeft: =12
+                                      RadiusTopRight: =12
+                                      RadiusBottomLeft: =12
+                                      RadiusBottomRight: =12
+                                      BorderColor: =nfAzul
+                                      X: =3
+                                      Y: =3
+                                      Width: =Parent.TemplateWidth - 6
+                                      Height: =60
+                                    Children:
+                                    - lblCelNumTrechoMur:
+                                        Control: Label@2.5.1
+                                        Properties:
+                                          Text: =Text(ThisItem.Forno)
+                                          Font: =nfFonte
+                                          PaddingTop: =0
+                                          PaddingBottom: =0
+                                          PaddingLeft: =0
+                                          PaddingRight: =0
+                                          VerticalAlign: =VerticalAlign.Middle
+                                          TabIndex: =-1
+                                          Wrap: =false
+                                          Size: =12.75
+                                          FontWeight: =FontWeight.Semibold
+                                          Color: =nfTexto
+                                          X: =0
+                                          Y: =9
+                                          Width: =Parent.Width
+                                          Height: =22
+                                          Align: =Align.Center
+                                    - lblCelSitTrechoMur:
+                                        Control: Label@2.5.1
+                                        Properties:
+                                          Text: =LookUp(nfSit, Id = Coalesce(ThisItem.Situacao, "SEM_REGISTRO")).Curto
+                                          Font: =nfFonte
+                                          PaddingTop: =0
+                                          PaddingBottom: =0
+                                          PaddingLeft: =0
+                                          PaddingRight: =0
+                                          VerticalAlign: =VerticalAlign.Middle
+                                          TabIndex: =-1
+                                          Wrap: =false
+                                          Size: =9
+                                          FontWeight: =FontWeight.Semibold
+                                          Color: =LookUp(nfSit, Id = Coalesce(ThisItem.Situacao, "SEM_REGISTRO")).CorTexto
+                                          X: =0
+                                          Y: =31
+                                          Width: =Parent.Width
+                                          Height: =16
+                                          Align: =Align.Center
+                                - conCelBarraTrechoMur:
+                                    Control: GroupContainer@1.5.0
+                                    Variant: ManualLayout
+                                    Properties:
+                                      DropShadow: =DropShadow.None
+                                      Fill: =LookUp(nfSit, Id = Coalesce(ThisItem.Situacao, "SEM_REGISTRO")).Cor
+                                      BorderThickness: =0
+                                      RadiusTopLeft: =2
+                                      RadiusTopRight: =2
+                                      RadiusBottomLeft: =2
+                                      RadiusBottomRight: =2
+                                      X: =Parent.TemplateWidth / 2 - 12
+                                      Y: =53
+                                      Width: =24
+                                      Height: =4
+                                - btnCelTrechoMur:
+                                    Control: Classic/Button@2.2.0
+                                    Properties:
+                                      Text: =""
+                                      X: =3
+                                      Y: =3
+                                      Width: =Parent.TemplateWidth - 6
+                                      Height: =Parent.TemplateHeight - 6
+                                      OnSelect: |-
+                                        =Set(varForno, ThisItem.Forno);
+                                        Set(varSalaMov, ThisItem.CodSala);
+                                        Set(varSala, ThisItem.CodSala);
+                                        Set(varMurDetalhe, true);
+                                        ClearCollect(colMovMur, FirstN(Sort(Filter(lstMovimentacoes, CodSala = varSalaMov && Forno = varForno), DataHoraMov, SortOrder.Descending), 20))
+                                      Fill: =RGBA(0, 0, 0, 0)
+                                      HoverFill: =RGBA(17, 22, 61, 0.04)
+                                      PressedFill: =RGBA(17, 22, 61, 0.08)
+                                      Color: =RGBA(0, 0, 0, 0)
+                                      BorderThickness: =0
+                                      BorderColor: =RGBA(0, 0, 0, 0)
+                                      HoverBorderColor: =RGBA(0, 0, 0, 0)
+                                      PressedBorderColor: =RGBA(0, 0, 0, 0)
+                                      FocusedBorderThickness: =3
+                                      FocusedBorderColor: =nfMarinho
+                                      AutoDisableOnSelect: =false
+                                      RadiusTopLeft: =12
+                                      RadiusTopRight: =12
+                                      RadiusBottomLeft: =12
+                                      RadiusBottomRight: =12
+                                      Tooltip: '="Mureta " & ThisItem.Forno & ": " & LookUp(nfSit, Id = Coalesce(ThisItem.Situacao, "SEM_REGISTRO")).Texto'
+                        - conMovsMur:
+                            Control: GroupContainer@1.5.0
+                            Variant: ManualLayout
+                            Properties:
+                              DropShadow: =DropShadow.None
+                              Fill: =If(nfDuasColunas, RGBA(0, 0, 0, 0), nfSuperficie)
+                              BorderThickness: =0
+                              RadiusTopLeft: =16
+                              RadiusTopRight: =16
+                              RadiusBottomLeft: =16
+                              RadiusBottomRight: =16
+                              Height: =Min(3, CountRows(colMovMur)) * 60
+                              Visible: =!IsBlank(nfMurSel) && !(varAbaMur = "TRECHO") && !IsEmpty(colMovMur)
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                            Children:
+                            - galMovsMur:
+                                Control: Gallery@2.15.0
+                                Variant: Vertical
+                                Properties:
+                                  Items: =FirstN(colMovMur, 3)
+                                  TemplatePadding: =0
+                                  ShowScrollbar: =false
+                                  BorderThickness: =0
+                                  Fill: =RGBA(0, 0, 0, 0)
+                                  TabIndex: =0
+                                  TemplateSize: =60
+                                  AccessibleLabel: ="Últimas mudanças"
+                                  X: =If(nfDuasColunas, 0, 16)
+                                  Y: =-1
+                                  Width: =Parent.Width - 2 * If(nfDuasColunas, 0, 16)
+                                  Height: =Parent.Height + 1
+                                Children:
+                                - recMovSepMur:
+                                    Control: Rectangle@2.3.0
+                                    Properties:
+                                      Fill: =nfLinha
+                                      BorderThickness: =0
+                                      TabIndex: =-1
+                                      X: =0
+                                      Y: =0
+                                      Width: =Parent.TemplateWidth
+                                      Height: =1
+                                - lblMovTitMur:
+                                    Control: Label@2.5.1
+                                    Properties:
+                                      Text: =If(ThisItem.Tipo = "CARGA_INICIAL", "Carga inicial · " & LookUp(nfSit, Id = ThisItem.SituacaoPosterior).Texto, If(ThisItem.Tipo = "ESTORNO", "Desfeito · ", "") & LookUp(nfSit, Id = ThisItem.SituacaoAnterior).Texto & " → " & LookUp(nfSit, Id = ThisItem.SituacaoPosterior).Texto) & If(ThisItem.StatusGravacao = "FALHA_SITUACAO", " · não salvou", Coalesce(ThisItem.Estornada, false), " · foi desfeita", "")
+                                      Font: =nfFonte
+                                      PaddingTop: =0
+                                      PaddingBottom: =0
+                                      PaddingLeft: =0
+                                      PaddingRight: =0
+                                      VerticalAlign: =VerticalAlign.Middle
+                                      TabIndex: =-1
+                                      Wrap: =false
+                                      Size: =12
+                                      FontWeight: =FontWeight.Semibold
+                                      Color: =If(ThisItem.StatusGravacao = "FALHA_SITUACAO", nfVermelhoTexto, Coalesce(ThisItem.Estornada, false), nfTextoSec, nfTexto)
+                                      X: =0
+                                      Y: =9
+                                      Width: =Parent.TemplateWidth
+                                      Height: =22
+                                - lblMovSubMur:
+                                    Control: Label@2.5.1
+                                    Properties:
+                                      Text: =Text(ThisItem.DataHoraMov, "dd/mm/yyyy hh:mm") & " · " & ThisItem.NomeUsuario & If(IsBlank(ThisItem.Observacao) || ThisItem.Tipo = "CARGA_INICIAL", "", " · " & PlainText(ThisItem.Observacao))
+                                      Font: =nfFonte
+                                      PaddingTop: =0
+                                      PaddingBottom: =0
+                                      PaddingLeft: =0
+                                      PaddingRight: =0
+                                      VerticalAlign: =VerticalAlign.Middle
+                                      TabIndex: =-1
+                                      Wrap: =false
+                                      Size: =10.5
+                                      Color: =nfTextoSec
+                                      X: =0
+                                      Y: =31
+                                      Width: =Parent.TemplateWidth
+                                      Height: =20
+                        - btnTudoMovMur:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: ="Ver todas no histórico"
+                              OnSelect: |-
+                                =Set(varBuscaHist, Text(varForno));
+                                Set(varHistDias, 90);
+                                Set(varHistAba, "MUDANCAS");
+                                Navigate(scrHistorico, ScreenTransition.None)
+                              Font: =nfFonte
+                              Size: =10.5
+                              FontWeight: =FontWeight.Semibold
+                              Height: =44
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =3
+                              FocusedBorderColor: =nfMarinho
+                              DisabledFill: =nfDesab
+                              DisabledColor: =nfTextoTer
+                              DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                              AutoDisableOnSelect: =true
+                              HoverColor: =nfAzul
+                              PressedColor: =nfAzul
+                              PaddingTop: =0
+                              PaddingRight: =4
+                              PaddingBottom: =0
+                              PaddingLeft: =4
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              Fill: =RGBA(0, 0, 0, 0)
+                              Color: =nfAzul
+                              HoverFill: =nfAzulClaro
+                              PressedFill: =nfAzulClaroForte
+                              Width: =200
+                              Align: =Align.Left
+                              Visible: =!IsBlank(nfMurSel) && !(varAbaMur = "TRECHO") && CountRows(colMovMur) > 3
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Start
+                        - lblMovsVazioMur:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: ="Nenhuma mudança registrada ainda."
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =10.5
+                              Color: =nfTextoSec
+                              Height: =24
+                              Visible: =!IsBlank(nfMurSel) && !(varAbaMur = "TRECHO") && IsEmpty(colMovMur)
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+            - recAbasLinhaMur:
+                Control: Rectangle@2.3.0
+                Properties:
+                  Fill: =nfLinha
+                  BorderThickness: =0
+                  TabIndex: =-1
+                  Height: =1
+                  Visible: =nfCelular
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+            - galAbasMur:
+                Control: Gallery@2.15.0
+                Variant: Horizontal
+                Properties:
+                  Items: =nfMenu
+                  TemplatePadding: =0
+                  ShowScrollbar: =false
+                  BorderThickness: =0
+                  Fill: =nfSuperficie
+                  TabIndex: =0
+                  TemplateSize: =Self.Width / Max(1, CountRows(nfMenu))
+                  AccessibleLabel: ="Menu"
+                  Visible: =nfCelular
+                  Height: =64
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - icoAbaMur:
+                    Control: Classic/Icon@2.5.0
+                    Properties:
+                      Icon: =ThisItem.Icone
+                      Color: =If(ThisItem.Tela = scrMuretas, nfAzul, nfTextoSec)
+                      Width: =24
+                      Height: =24
+                      TabIndex: =-1
+                      X: =(Parent.TemplateWidth - 24) / 2
+                      Y: =9
+                - lblAbaMur:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: =ThisItem.Texto
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =9
+                      FontWeight: =If(ThisItem.Tela = scrMuretas, FontWeight.Semibold, FontWeight.Normal)
+                      Color: =If(ThisItem.Tela = scrMuretas, nfAzul, nfTextoSec)
+                      X: =0
+                      Y: =36
+                      Width: =Parent.TemplateWidth
+                      Height: =18
+                      Align: =Align.Center
+                - btnAbaMur:
+                    Control: Classic/Button@2.2.0
+                    Properties:
+                      Text: =""
+                      X: =0
+                      Y: =0
+                      Width: =Parent.TemplateWidth
+                      Height: =Parent.TemplateHeight
+                      OnSelect: |-
+                        =Set(varMurDetalhe, false);
+                        Set(varInspTrecho, "");
+                        Set(varIniVista, "TUDO");
+                        Navigate(ThisItem.Tela, ScreenTransition.None)
+                      Fill: =RGBA(0, 0, 0, 0)
+                      HoverFill: =RGBA(17, 22, 61, 0.04)
+                      PressedFill: =RGBA(17, 22, 61, 0.08)
+                      Color: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      BorderColor: =RGBA(0, 0, 0, 0)
+                      HoverBorderColor: =RGBA(0, 0, 0, 0)
+                      PressedBorderColor: =RGBA(0, 0, 0, 0)
+                      FocusedBorderThickness: =3
+                      FocusedBorderColor: =nfMarinho
+                      AutoDisableOnSelect: =false
+                      RadiusTopLeft: =0
+                      RadiusTopRight: =0
+                      RadiusBottomLeft: =0
+                      RadiusBottomRight: =0
+                      Tooltip: =ThisItem.Texto
+    - recVeuMur:
+        Control: Rectangle@2.3.0
+        Properties:
+          Fill: =nfVeu
+          BorderThickness: =0
+          TabIndex: =-1
+          X: =0
+          Y: =0
+          Width: =Parent.Width
+          Height: =Parent.Height
+          Visible: =!IsBlank(locFolha)
+          OnSelect: '=If(!varGravando, UpdateContext({locFolha: "", locTeclado: false}))'
+          HoverFill: =nfVeu
+          PressedFill: =nfVeu
+    - conFolhaMudMur:
+        Control: GroupContainer@1.5.0
+        Variant: AutoLayout
+        Properties:
+          LayoutDirection: =LayoutDirection.Vertical
+          DropShadow: =DropShadow.None
+          Fill: =nfSuperficie
+          BorderThickness: =0
+          RadiusTopLeft: =24
+          RadiusTopRight: =24
+          RadiusBottomLeft: =If(nfCelular, 0, 24)
+          RadiusBottomRight: =If(nfCelular, 0, 24)
+          LayoutGap: =16
+          X: =If(nfCelular, 0, (Parent.Width - Self.Width) / 2)
+          Y: =If(nfCelular && locTeclado, 36, nfCelular, Parent.Height - Self.Height, (Parent.Height - Self.Height) / 2)
+          Width: =If(nfCelular, Parent.Width, Min(520, Parent.Width - 48))
+          Height: =Min(If(nfCelular, 10 + 5 + 16, 22) + 50 + 16 + (Max(0, (20 + 6 + 90 + 6 + 20) + 14 + (20 + 6 + 48) + 14 + (40) + 14 - 14)) + 16 + (50) + If(nfCelular, 24, 22), Parent.Height - If(nfCelular, 36, 48))
+          Visible: =locFolha = "MUD"
+          PaddingTop: =If(nfCelular, 10, 22)
+          PaddingBottom: =If(nfCelular, 24, 22)
+          PaddingLeft: =If(nfCelular, 20, 24)
+          PaddingRight: =If(nfCelular, 20, 24)
+        Children:
+        - conAlcaMudMur:
+            Control: GroupContainer@1.5.0
+            Variant: ManualLayout
+            Properties:
+              DropShadow: =DropShadow.None
+              Fill: =nfAlca
+              BorderThickness: =0
+              RadiusTopLeft: =3
+              RadiusTopRight: =3
+              RadiusBottomLeft: =3
+              RadiusBottomRight: =3
+              Width: =36
+              Height: =5
+              Visible: =nfCelular
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Center
+        - conCabMudMur:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Horizontal
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =12
+              Height: =50
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - conTitMudMur:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =2
+                  FillPortions: =1
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - lblTitMudMur:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Mudar situação"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =15
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =28
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - lblSubMudMur:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Mureta " & varMurSel.Forno & " · " & varMurSel.CodSala
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      Color: =nfTextoSec
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+            - conFechaMudMur:
+                Control: GroupContainer@1.5.0
+                Variant: ManualLayout
+                Properties:
+                  DropShadow: =DropShadow.None
+                  Fill: =nfCampo
+                  BorderThickness: =0
+                  RadiusTopLeft: =22
+                  RadiusTopRight: =22
+                  RadiusBottomLeft: =22
+                  RadiusBottomRight: =22
+                  Width: =44
+                  Height: =44
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Start
+                Children:
+                - icoMudMurFechar:
+                    Control: Classic/Icon@2.5.0
+                    Properties:
+                      Icon: =Icon.Cancel
+                      Color: =nfTextoSec
+                      Fill: =RGBA(0, 0, 0, 0)
+                      HoverFill: =RGBA(0, 0, 0, 0)
+                      PressedFill: =RGBA(0, 0, 0, 0)
+                      HoverColor: =nfTexto
+                      PressedColor: =nfTexto
+                      X: =0
+                      Y: =0
+                      Width: =44
+                      Height: =44
+                      PaddingTop: =15
+                      PaddingRight: =15
+                      PaddingBottom: =15
+                      PaddingLeft: =15
+                      OnSelect: '=If(!varGravando, UpdateContext({locFolha: "", locTeclado: false}))'
+                      TabIndex: =0
+                      AccessibleLabel: ="Fechar"
+                      Tooltip: ="Fechar"
+                      FocusedBorderThickness: =3
+                      FocusedBorderColor: =nfMarinho
+        - conCorpoMudMur:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =14
+              LayoutOverflowY: =LayoutOverflow.Scroll
+              FillPortions: =1
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - conCampoNovaMur:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =6
+                  Height: =20 + 6 + 90 + 6 + 20
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - lblCampoNovaMur:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Como ela está agora? (obrigatório)"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - conOpsMur:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Horizontal
+                      DropShadow: =DropShadow.None
+                      Fill: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      LayoutGap: =8
+                      Height: =90
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - conOpOKMur:
+                        Control: GroupContainer@1.5.0
+                        Variant: ManualLayout
+                        Properties:
+                          DropShadow: =DropShadow.None
+                          Fill: =If(locNova = "OK", LookUp(nfSit, Id = "OK").Fundo, nfCampo)
+                          BorderThickness: =If(locNova = "OK", 2, 0)
+                          RadiusTopLeft: =14
+                          RadiusTopRight: =14
+                          RadiusBottomLeft: =14
+                          RadiusBottomRight: =14
+                          BorderColor: =LookUp(nfSit, Id = "OK").Cor
+                          Height: =90
+                          FillPortions: =1
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+                        Children:
+                        - imgOpOKMur:
+                            Control: Image@2.2.3
+                            Properties:
+                              Image: =LookUp(nfTijolos, Id = "OK").Svg
+                              ImagePosition: =ImagePosition.Fit
+                              TabIndex: =-1
+                              BorderThickness: =0
+                              AccessibleLabel: ="OK"
+                              X: =(Parent.Width - 72) / 2
+                              Y: =14
+                              Width: =72
+                              Height: =34
+                        - lblOpOKMur:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: ="OK"
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =11.25
+                              FontWeight: =FontWeight.Semibold
+                              Color: =nfTexto
+                              X: =0
+                              Y: =54
+                              Width: =Parent.Width
+                              Height: =24
+                              Align: =Align.Center
+                        - btnOpOKMur:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: =""
+                              X: =0
+                              Y: =0
+                              Width: =Parent.Width
+                              Height: =Parent.Height
+                              OnSelect: '=UpdateContext({locNova: "OK"})'
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(17, 22, 61, 0.04)
+                              PressedFill: =RGBA(17, 22, 61, 0.08)
+                              Color: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =3
+                              FocusedBorderColor: =nfMarinho
+                              AutoDisableOnSelect: =false
+                              RadiusTopLeft: =14
+                              RadiusTopRight: =14
+                              RadiusBottomLeft: =14
+                              RadiusBottomRight: =14
+                              Tooltip: '="OK: " & LookUp(nfSit, Id = "OK").Ajuda'
+                    - conOpParcialMur:
+                        Control: GroupContainer@1.5.0
+                        Variant: ManualLayout
+                        Properties:
+                          DropShadow: =DropShadow.None
+                          Fill: =If(locNova = "PARCIAL", LookUp(nfSit, Id = "PARCIAL").Fundo, nfCampo)
+                          BorderThickness: =If(locNova = "PARCIAL", 2, 0)
+                          RadiusTopLeft: =14
+                          RadiusTopRight: =14
+                          RadiusBottomLeft: =14
+                          RadiusBottomRight: =14
+                          BorderColor: =LookUp(nfSit, Id = "PARCIAL").Cor
+                          Height: =90
+                          FillPortions: =1
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+                        Children:
+                        - imgOpParcialMur:
+                            Control: Image@2.2.3
+                            Properties:
+                              Image: =LookUp(nfTijolos, Id = "PARCIAL").Svg
+                              ImagePosition: =ImagePosition.Fit
+                              TabIndex: =-1
+                              BorderThickness: =0
+                              AccessibleLabel: ="Parcial"
+                              X: =(Parent.Width - 72) / 2
+                              Y: =14
+                              Width: =72
+                              Height: =34
+                        - lblOpParcialMur:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: ="Parcial"
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =11.25
+                              FontWeight: =FontWeight.Semibold
+                              Color: =nfTexto
+                              X: =0
+                              Y: =54
+                              Width: =Parent.Width
+                              Height: =24
+                              Align: =Align.Center
+                        - btnOpParcialMur:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: =""
+                              X: =0
+                              Y: =0
+                              Width: =Parent.Width
+                              Height: =Parent.Height
+                              OnSelect: '=UpdateContext({locNova: "PARCIAL"})'
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(17, 22, 61, 0.04)
+                              PressedFill: =RGBA(17, 22, 61, 0.08)
+                              Color: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =3
+                              FocusedBorderColor: =nfMarinho
+                              AutoDisableOnSelect: =false
+                              RadiusTopLeft: =14
+                              RadiusTopRight: =14
+                              RadiusBottomLeft: =14
+                              RadiusBottomRight: =14
+                              Tooltip: '="Parcial: " & LookUp(nfSit, Id = "PARCIAL").Ajuda'
+                    - conOpQuebradaMur:
+                        Control: GroupContainer@1.5.0
+                        Variant: ManualLayout
+                        Properties:
+                          DropShadow: =DropShadow.None
+                          Fill: =If(locNova = "QUEBRADA", LookUp(nfSit, Id = "QUEBRADA").Fundo, nfCampo)
+                          BorderThickness: =If(locNova = "QUEBRADA", 2, 0)
+                          RadiusTopLeft: =14
+                          RadiusTopRight: =14
+                          RadiusBottomLeft: =14
+                          RadiusBottomRight: =14
+                          BorderColor: =LookUp(nfSit, Id = "QUEBRADA").Cor
+                          Height: =90
+                          FillPortions: =1
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+                        Children:
+                        - imgOpQuebradaMur:
+                            Control: Image@2.2.3
+                            Properties:
+                              Image: =LookUp(nfTijolos, Id = "QUEBRADA").Svg
+                              ImagePosition: =ImagePosition.Fit
+                              TabIndex: =-1
+                              BorderThickness: =0
+                              AccessibleLabel: ="Quebrada"
+                              X: =(Parent.Width - 72) / 2
+                              Y: =14
+                              Width: =72
+                              Height: =34
+                        - lblOpQuebradaMur:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: ="Quebrada"
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =11.25
+                              FontWeight: =FontWeight.Semibold
+                              Color: =nfTexto
+                              X: =0
+                              Y: =54
+                              Width: =Parent.Width
+                              Height: =24
+                              Align: =Align.Center
+                        - btnOpQuebradaMur:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: =""
+                              X: =0
+                              Y: =0
+                              Width: =Parent.Width
+                              Height: =Parent.Height
+                              OnSelect: '=UpdateContext({locNova: "QUEBRADA"})'
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(17, 22, 61, 0.04)
+                              PressedFill: =RGBA(17, 22, 61, 0.08)
+                              Color: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =3
+                              FocusedBorderColor: =nfMarinho
+                              AutoDisableOnSelect: =false
+                              RadiusTopLeft: =14
+                              RadiusTopRight: =14
+                              RadiusBottomLeft: =14
+                              RadiusBottomRight: =14
+                              Tooltip: '="Quebrada: " & LookUp(nfSit, Id = "QUEBRADA").Ajuda'
+                - lblAjNovaMur:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: =If(IsBlank(locNova), "Toque na situação que você está vendo.", LookUp(nfSit, Id = locNova).Ajuda)
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Top
+                      TabIndex: =-1
+                      Wrap: =true
+                      Size: =10.5
+                      Color: =nfTextoSec
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+            - conCampoObsMur:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =6
+                  Height: =20 + 6 + 48
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - lblCampoObsMur:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Observação (opcional)"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - txtObsMur:
+                    Control: Classic/TextInput@2.3.2
+                    Properties:
+                      HintText: '="Ex.: faltam 3 blocos na ponta"'
+                      Default: =""
+                      Font: =nfFonte
+                      Size: =12
+                      Color: =nfTexto
+                      Height: =48
+                      Fill: =nfCampo
+                      HoverFill: =nfCampoHover
+                      BorderThickness: =0
+                      BorderColor: =RGBA(0, 0, 0, 0)
+                      HoverBorderColor: =RGBA(0, 0, 0, 0)
+                      FocusedBorderColor: =nfAzul
+                      FocusedBorderThickness: =2
+                      PaddingLeft: =14
+                      PaddingRight: =14
+                      DisabledFill: =nfFundo
+                      DisabledColor: =nfTextoSec
+                      DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      OnSelect: '=UpdateContext({locTeclado: true})'
+                      AccessibleLabel: ="Observação"
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                      MaxLength: =200
+            - lblEfeitoMur:
+                Control: Label@2.5.1
+                Properties:
+                  Text: =If(IsBlank(locNova), "Hoje ela está como " & LookUp(nfSit, Id = Coalesce(varMurSel.Situacao, "SEM_REGISTRO")).Texto & ".", IsBlank(locNova) || locNova = Coalesce(varMurSel.Situacao, "SEM_REGISTRO"), "Ela já está assim. Escolha uma situação diferente.", "A situação vai de " & LookUp(nfSit, Id = Coalesce(varMurSel.Situacao, "SEM_REGISTRO")).Texto & " para " & LookUp(nfSit, Id = locNova).Texto & ".")
+                  Font: =nfFonte
+                  PaddingTop: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =0
+                  PaddingRight: =0
+                  VerticalAlign: =VerticalAlign.Middle
+                  TabIndex: =-1
+                  Wrap: =true
+                  Size: =11.25
+                  FontWeight: =If(IsBlank(locNova) || locNova = Coalesce(varMurSel.Situacao, "SEM_REGISTRO"), FontWeight.Normal, FontWeight.Semibold)
+                  Color: =nfTexto
+                  Height: =40
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+        - conRodMudMur:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =10
+              Height: =50
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - btnConfirmaMur:
+                Control: Classic/Button@2.2.0
+                Properties:
+                  Text: =If(varGravando, "Gravando…", "Confirmar mudança")
+                  OnSelect: |-
+                    =Set(varGravando, true);
+                    Set(varRevisao, varRevisao + 1);
+                    // 1. relê a mureta na lista (não usa oq tá na tela)
+                    Set(varMurAtual, LookUp(lstMuretas, ID = varMurSel.ID));
+                    If(
+                        IsBlankOrError(varMurAtual.ID),
+                        Notify("Não consegui ler a mureta agora. Confira a conexão e tente de novo.", NotificationType.Error),
+                        !nfAdmin && IsBlank(LookUp(colAcessos, Perfil = "LANCADOR" && (CodLocal = "*" || CodLocal = varMurAtual.CodLocal))),
+                        Notify("Seu perfil não permite lançar nessa sala.", NotificationType.Error),
+                        !Coalesce(varMurAtual.Ativo, true),
+                        Notify("Essa mureta foi inativada. Nada foi gravado.", NotificationType.Warning),
+                        locNova <> "OK" && locNova <> "PARCIAL" && locNova <> "QUEBRADA",
+                        Notify("Escolha a situação da mureta.", NotificationType.Warning),
+                        Coalesce(varMurAtual.Situacao, "SEM_REGISTRO") <> Coalesce(varMurSel.Situacao, "SEM_REGISTRO"),
+                        // alguém mudou enquanto a janela tava aberta: mostra a situação nova e deixa a pessoa decidir
+                        Patch(colMur, LookUp(colMur, ID = varMurAtual.ID), {Situacao: varMurAtual.Situacao, DataSituacao: varMurAtual.DataSituacao});
+                        Set(varMurSel, varMurAtual);
+                        Notify("Alguém mudou essa mureta agora há pouco: ela está como " & LookUp(nfSit, Id = varMurAtual.Situacao).Texto & ". Confira e confirme de novo.", NotificationType.Warning),
+                        Coalesce(varMurAtual.Situacao, "SEM_REGISTRO") = locNova,
+                        Notify("A mureta já está como " & LookUp(nfSit, Id = locNova).Texto & ". Nada foi gravado.", NotificationType.Warning),
+                        // 2. grava o histórico; 3. atualiza a situação
+                        Set(
+                            varMovNova,
+                            Patch(
+                                lstMovimentacoes,
+                                Defaults(lstMovimentacoes),
+                                {
+                                    Title: "sem uso",
+                                    Tipo: "MUDANCA",
+                                    CodPlanta: varMurAtual.CodPlanta,
+                                    CodLocal: varMurAtual.CodLocal,
+                                    CodSala: varMurAtual.CodSala,
+                                    Forno: varMurAtual.Forno,
+                                    Trecho: varMurAtual.Trecho,
+                                    SituacaoAnterior: Coalesce(varMurAtual.Situacao, "SEM_REGISTRO"),
+                                    SituacaoPosterior: locNova,
+                                    Observacao: Trim(txtObsMur.Text),
+                                    CodTurno: With({mTurno: Hour(Now()) * 60 + Minute(Now())}, Coalesce(LookUp(Filter(colCad, Tipo = "TURNO" && Coalesce(Ativo, true) && IsMatch(Coalesce(HoraInicio, ""), "^([01][0-9]|2[0-3]):[0-5][0-9]$") && IsMatch(Coalesce(HoraFim, ""), "^([01][0-9]|2[0-3]):[0-5][0-9]$")) As tTurno, With({iTurno: Value(Left(tTurno.HoraInicio, 2)) * 60 + Value(Right(tTurno.HoraInicio, 2)), fTurno: Value(Left(tTurno.HoraFim, 2)) * 60 + Value(Right(tTurno.HoraFim, 2))}, If(iTurno < fTurno, mTurno >= iTurno && mTurno < fTurno, mTurno >= iTurno || mTurno < fTurno))).Title, If(Hour(Now()) >= 22 || Hour(Now()) < 6, "22x06", Hour(Now()) < 14, "06x14", "14x22"))),
+                                    Matricula: Coalesce(varUsuario.Matricula, "-"),
+                                    NomeUsuario: Coalesce(varUsuario.Nome, nfEmail),
+                                    EmailUsuario: nfEmail,
+                                    StatusGravacao: "OK",
+                                    IdMovOrigem: 0,
+                                    DataHoraMov: Now(),
+                                    Estornada: false
+                                }
+                            )
+                        );
+                        If(
+                            IsBlankOrError(varMovNova.ID) || !IsEmpty(Errors(lstMovimentacoes)),
+                            Notify("Não consegui salvar. Confira a conexão e tente de novo." & If(nfAdmin, " (" & First(Errors(lstMovimentacoes)).Message & ")", ""), NotificationType.Error),
+                            Patch(lstMuretas, varMurAtual, {Situacao: locNova, DataSituacao: Now()});
+                            If(
+                                !IsEmpty(Errors(lstMuretas)),
+                                // o histórico ficou sem a situação: marca como falha pra conferência
+                                Patch(lstMovimentacoes, varMovNova, {StatusGravacao: "FALHA_SITUACAO"});
+                                Notify("Não consegui salvar: a mureta continua como estava. Tente de novo.", NotificationType.Error),
+                                Patch(colMur, LookUp(colMur, ID = varMurAtual.ID), {Situacao: locNova, DataSituacao: Now()});
+                                Collect(colMovSemana, varMovNova);
+                                ClearCollect(colMovMur, FirstN(Sort(Filter(lstMovimentacoes, CodSala = varSalaMov && Forno = varForno), DataHoraMov, SortOrder.Descending), 20));
+                                UpdateContext({locFolha: "", locTeclado: false});
+                                Notify("Salvo! Mureta " & varMurAtual.Forno & ": " & LookUp(nfSit, Id = Coalesce(varMurAtual.Situacao, "SEM_REGISTRO")).Texto & " → " & LookUp(nfSit, Id = locNova).Texto, NotificationType.Success)
+                            )
+                        )
+                    );
+                    Set(varGravando, false)
+                  Font: =nfFonte
+                  Size: =12
+                  FontWeight: =FontWeight.Semibold
+                  Height: =50
+                  BorderThickness: =0
+                  BorderColor: =RGBA(0, 0, 0, 0)
+                  HoverBorderColor: =RGBA(0, 0, 0, 0)
+                  PressedBorderColor: =RGBA(0, 0, 0, 0)
+                  FocusedBorderThickness: =3
+                  FocusedBorderColor: =nfMarinho
+                  DisabledFill: =nfDesab
+                  DisabledColor: =nfTextoTer
+                  DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                  AutoDisableOnSelect: =true
+                  HoverColor: =Color.White
+                  PressedColor: =Color.White
+                  PaddingTop: =0
+                  PaddingRight: =16
+                  PaddingBottom: =0
+                  PaddingLeft: =16
+                  RadiusTopLeft: =14
+                  RadiusTopRight: =14
+                  RadiusBottomLeft: =14
+                  RadiusBottomRight: =14
+                  Fill: =nfAzul
+                  Color: =Color.White
+                  HoverFill: =nfAzulEscuro
+                  PressedFill: =nfMarinho
+                  DisplayMode: =If(varGravando || IsBlank(locNova) || locNova = Coalesce(varMurSel.Situacao, "SEM_REGISTRO"), DisplayMode.Disabled, DisplayMode.Edit)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+    - conFolhaFiltroMur:
+        Control: GroupContainer@1.5.0
+        Variant: AutoLayout
+        Properties:
+          LayoutDirection: =LayoutDirection.Vertical
+          DropShadow: =DropShadow.None
+          Fill: =nfSuperficie
+          BorderThickness: =0
+          RadiusTopLeft: =24
+          RadiusTopRight: =24
+          RadiusBottomLeft: =If(nfCelular, 0, 24)
+          RadiusBottomRight: =If(nfCelular, 0, 24)
+          LayoutGap: =16
+          X: =If(nfCelular, 0, (Parent.Width - Self.Width) / 2)
+          Y: =If(nfCelular && locTeclado, 36, nfCelular, Parent.Height - Self.Height, (Parent.Height - Self.Height) / 2)
+          Width: =If(nfCelular, Parent.Width, Min(520, Parent.Width - 48))
+          Height: =Min(If(nfCelular, 10 + 5 + 16, 22) + 50 + 16 + (26 + RoundUp(CountRows(colFiltroSala) / 5, 0) * 52 + 14 + 26 + 156) + 16 + (50) + If(nfCelular, 24, 22), Parent.Height - If(nfCelular, 36, 48))
+          Visible: =locFolha = "FILTRO"
+          PaddingTop: =If(nfCelular, 10, 22)
+          PaddingBottom: =If(nfCelular, 24, 22)
+          PaddingLeft: =If(nfCelular, 20, 24)
+          PaddingRight: =If(nfCelular, 20, 24)
+        Children:
+        - conAlcaFiltroMur:
+            Control: GroupContainer@1.5.0
+            Variant: ManualLayout
+            Properties:
+              DropShadow: =DropShadow.None
+              Fill: =nfAlca
+              BorderThickness: =0
+              RadiusTopLeft: =3
+              RadiusTopRight: =3
+              RadiusBottomLeft: =3
+              RadiusBottomRight: =3
+              Width: =36
+              Height: =5
+              Visible: =nfCelular
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Center
+        - conCabFiltroMur:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Horizontal
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =12
+              Height: =50
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - conTitFiltroMur:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =2
+                  FillPortions: =1
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - lblTitFiltroMur:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Filtrar muretas"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =15
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =28
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - lblSubFiltroMur:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: '=CountRows(With({q: Substitute(Substitute(Substitute(Lower(Trim(txtBuscaMur.Text)), "-", ""), " ", ""), "sala", "s0")}, Filter(nfMur, (varFiltroSit = "TODAS" || Coalesce(Situacao, "SEM_REGISTRO") = varFiltroSit) && (varFiltroSala = "TODAS" || CodSala = varFiltroSala) && (IsBlank(q) || StartsWith(Text(Forno), q) || StartsWith(q, "s") && StartsWith(Substitute(Lower(CodSala), "-", ""), q) || Len(q) > 1 && StartsWith(Switch(Situacao, "QUEBRADA", "quebrada", "PARCIAL", "parcial", "OK", "ok", "semregistro"), q))))) & " encontradas"'
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      Color: =nfTextoSec
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+            - conFechaFiltroMur:
+                Control: GroupContainer@1.5.0
+                Variant: ManualLayout
+                Properties:
+                  DropShadow: =DropShadow.None
+                  Fill: =nfCampo
+                  BorderThickness: =0
+                  RadiusTopLeft: =22
+                  RadiusTopRight: =22
+                  RadiusBottomLeft: =22
+                  RadiusBottomRight: =22
+                  Width: =44
+                  Height: =44
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Start
+                Children:
+                - icoFiltroMurFechar:
+                    Control: Classic/Icon@2.5.0
+                    Properties:
+                      Icon: =Icon.Cancel
+                      Color: =nfTextoSec
+                      Fill: =RGBA(0, 0, 0, 0)
+                      HoverFill: =RGBA(0, 0, 0, 0)
+                      PressedFill: =RGBA(0, 0, 0, 0)
+                      HoverColor: =nfTexto
+                      PressedColor: =nfTexto
+                      X: =0
+                      Y: =0
+                      Width: =44
+                      Height: =44
+                      PaddingTop: =15
+                      PaddingRight: =15
+                      PaddingBottom: =15
+                      PaddingLeft: =15
+                      OnSelect: '=If(!varGravando, UpdateContext({locFolha: ""}))'
+                      TabIndex: =0
+                      AccessibleLabel: ="Fechar"
+                      Tooltip: ="Fechar"
+                      FocusedBorderThickness: =3
+                      FocusedBorderColor: =nfMarinho
+        - conCorpoFiltroMur:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =14
+              LayoutOverflowY: =LayoutOverflow.Scroll
+              FillPortions: =1
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - conCampoFilSalaMur:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =6
+                  Height: =20 + 6 + (RoundUp(CountRows(colFiltroSala) / 5, 0) * 52)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - lblCampoFilSalaMur:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Sala"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - galFiltroSalaMurF:
+                    Control: Gallery@2.15.0
+                    Variant: Vertical
+                    Properties:
+                      Items: =colFiltroSala
+                      TemplatePadding: =0
+                      ShowScrollbar: =false
+                      BorderThickness: =0
+                      Fill: =RGBA(0, 0, 0, 0)
+                      TabIndex: =0
+                      TemplateSize: =52
+                      AccessibleLabel: ="Filtrar por sala"
+                      WrapCount: =5
+                      Height: =RoundUp(CountRows(colFiltroSala) / (5), 0) * 52
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Start
+                      Width: =Min(Parent.Width, (5) * 118)
+                    Children:
+                    - btnFiltroSalaMurF:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: =If(ThisItem.Id = "TODAS", "Todas", ThisItem.Texto)
+                          OnSelect: =Set(varFiltroSala, ThisItem.Id)
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =If(varFiltroSala = ThisItem.Id, FontWeight.Semibold, FontWeight.Normal)
+                          Fill: =If(varFiltroSala = ThisItem.Id, nfAzul, nfCampo)
+                          Color: =If(varFiltroSala = ThisItem.Id, Color.White, nfTexto)
+                          HoverFill: =If(varFiltroSala = ThisItem.Id, nfAzulEscuro, nfAzulClaro)
+                          HoverColor: =If(varFiltroSala = ThisItem.Id, Color.White, nfTexto)
+                          PressedFill: =nfMarinho
+                          PressedColor: =Color.White
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          AutoDisableOnSelect: =false
+                          X: =0
+                          Y: =0
+                          Width: =Parent.TemplateWidth - 6
+                          Height: =44
+                          PaddingTop: =0
+                          PaddingRight: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          RadiusTopLeft: =14
+                          RadiusTopRight: =14
+                          RadiusBottomLeft: =14
+                          RadiusBottomRight: =14
+            - conCampoFilSitMur:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =6
+                  Height: =20 + 6 + 156
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - lblCampoFilSitMur:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Situação"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - galFiltroSitMurF:
+                    Control: Gallery@2.15.0
+                    Variant: Vertical
+                    Properties:
+                      Items: |-
+                        =With({b: Filter(nfMur, varFiltroSala = "TODAS" || CodSala = varFiltroSala)}, Table(
+                            {Id: "TODAS", Texto: "Todas"},
+                            {Id: "QUEBRADA", Texto: "Quebradas · " & CountRows(Filter(b, Situacao = "QUEBRADA"))},
+                            {Id: "PARCIAL", Texto: "Parciais · " & CountRows(Filter(b, Situacao = "PARCIAL"))},
+                            {Id: "SEM_REGISTRO", Texto: "Sem registro · " & CountRows(Filter(b, Situacao <> "QUEBRADA" && Situacao <> "PARCIAL" && Situacao <> "OK"))},
+                            {Id: "OK", Texto: "OK · " & CountRows(Filter(b, Situacao = "OK"))}
+                        ))
+                      TemplatePadding: =0
+                      ShowScrollbar: =false
+                      BorderThickness: =0
+                      Fill: =RGBA(0, 0, 0, 0)
+                      TabIndex: =0
+                      TemplateSize: =52
+                      AccessibleLabel: ="Filtrar por situação"
+                      WrapCount: =2
+                      Height: =RoundUp(5 / (2), 0) * 52
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - btnFiltroSitMurF:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: =ThisItem.Texto
+                          OnSelect: =Set(varFiltroSit, ThisItem.Id)
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =If(varFiltroSit = ThisItem.Id, FontWeight.Semibold, FontWeight.Normal)
+                          Fill: =If(varFiltroSit = ThisItem.Id, nfAzul, nfCampo)
+                          Color: =If(varFiltroSit = ThisItem.Id, Color.White, nfTexto)
+                          HoverFill: =If(varFiltroSit = ThisItem.Id, nfAzulEscuro, nfAzulClaro)
+                          HoverColor: =If(varFiltroSit = ThisItem.Id, Color.White, nfTexto)
+                          PressedFill: =nfMarinho
+                          PressedColor: =Color.White
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          AutoDisableOnSelect: =false
+                          X: =0
+                          Y: =0
+                          Width: =Parent.TemplateWidth - 6
+                          Height: =44
+                          PaddingTop: =0
+                          PaddingRight: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          RadiusTopLeft: =14
+                          RadiusTopRight: =14
+                          RadiusBottomLeft: =14
+                          RadiusBottomRight: =14
+        - conRodFiltroMur:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =10
+              Height: =50
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - btnFilOkMur:
+                Control: Classic/Button@2.2.0
+                Properties:
+                  Text: ="Ver as muretas"
+                  OnSelect: '=UpdateContext({locFolha: ""})'
+                  Font: =nfFonte
+                  Size: =12
+                  FontWeight: =FontWeight.Semibold
+                  Height: =50
+                  BorderThickness: =0
+                  BorderColor: =RGBA(0, 0, 0, 0)
+                  HoverBorderColor: =RGBA(0, 0, 0, 0)
+                  PressedBorderColor: =RGBA(0, 0, 0, 0)
+                  FocusedBorderThickness: =3
+                  FocusedBorderColor: =nfMarinho
+                  DisabledFill: =nfDesab
+                  DisabledColor: =nfTextoTer
+                  DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                  AutoDisableOnSelect: =true
+                  HoverColor: =Color.White
+                  PressedColor: =Color.White
+                  PaddingTop: =0
+                  PaddingRight: =16
+                  PaddingBottom: =0
+                  PaddingLeft: =16
+                  RadiusTopLeft: =14
+                  RadiusTopRight: =14
+                  RadiusBottomLeft: =14
+                  RadiusBottomRight: =14
+                  Fill: =nfAzul
+                  Color: =Color.White
+                  HoverFill: =nfAzulEscuro
+                  PressedFill: =nfMarinho
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+    - tmrSyncMur:
+        Control: Timer
+        Properties:
+          Duration: =15000
+          Repeat: =true
+          AutoStart: =true
+          AutoPause: =true
+          OnTimerEnd: |-
+            =// sincronização: relê acesso, cadastros e muretas do local sem atrapalhar quem tá lançando
+            If(
+                !IsBlank(varPerfil) && Connection.Connected && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && IsBlank(locFolha) &&
+                (!varSincronizando || DateDiff(varSyncInicio, Now(), TimeUnit.Seconds) > 120),
+                Set(varSincronizando, true);
+                Set(varSyncInicio, Now());
+                // virou a semana com o app aberto: troca a semana antes de ler
+                Set(varInicioSemana, DateAdd(Today(), -Mod(Weekday(Today()) - varDiaSemana + 7, 7), TimeUnit.Days));
+                Set(varAnoSemana, With({q: DateAdd(varInicioSemana, 3, TimeUnit.Days)}, Year(q) & "-S" & Text(RoundDown(DateDiff(Date(Year(q), 1, 1), q, TimeUnit.Days) / 7, 0) + 1, "00")));
+                With(
+                    {wRev: varRevisao, wDias: varHistDias, wForno: varForno},
+                    Set(varSyncOk, true);
+                    IfError(Refresh(lstAcessos), Set(varSyncOk, false));
+                    IfError(Refresh(lstCadastros), Set(varSyncOk, false));
+                    IfError(Refresh(lstMuretas), Set(varSyncOk, false));
+                    IfError(Refresh(lstMovimentacoes), Set(varSyncOk, false));
+                    IfError(Refresh(lstInspecoes), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncAcessos, Filter(lstAcessos, Email = nfEmail)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncCad, lstCadastros), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncMarca, FirstN(Sort(lstMuretas, Modificado, SortOrder.Descending), 1)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncInsp, Filter(lstInspecoes, AnoSemana = varAnoSemana)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncSemana, Filter(lstMovimentacoes, Tipo = "MUDANCA" && DataHoraMov >= varInicioSemana)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncMovMur, FirstN(Sort(Filter(lstMovimentacoes, CodSala = varSalaMov && Forno = varForno), DataHoraMov, SortOrder.Descending), 20)), Set(varSyncOk, false));
+                    // as muretas só são lidas inteiras se a última alteração da lista for outra (poupa o SharePoint)
+                    If(
+                        varSyncOk && Concat(colSyncMarca, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(FirstN(Sort(colMur, Modificado, SortOrder.Descending), 1), ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                        IfError(ClearCollect(colSyncMur, lstMuretas), Set(varSyncOk, false));
+                        true,
+                        ClearCollect(colSyncMur, colMur);
+                        true
+                    );
+                    // só aplica se a leitura deu certo e nada mudou enquanto lia
+                    If(
+                        varSyncOk && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && IsBlank(locFolha) && varRevisao = wRev && varHistDias = wDias && varForno = wForno,
+                        If(
+                            Concat(Filter(colSyncAcessos, Coalesce(Ativo, true)), ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colAcessos, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                            Set(varPerfilAntes, varPerfil);
+                            Set(varPodeAntes, nfLancaEm);
+                            ClearCollect(colAcessos, Filter(colSyncAcessos, Coalesce(Ativo, true)));
+                            UpdateIf(colAcessos, true, {Perfil: Switch(Upper(Trim(Perfil)), "ADMINISTRADOR", "ADMIN", "LANÇADOR", "LANCADOR", "LANCADORA", "LANCADOR", "LANÇADORA", "LANCADOR", Upper(Trim(Perfil)))});
+                            Set(varPerfil, If(!IsBlank(LookUp(colAcessos, Perfil = "ADMIN")), "ADMIN", !IsBlank(LookUp(colAcessos, Perfil = "LANCADOR")), "LANCADOR", "CONSULTA"));
+                            If(
+                                varPerfil <> varPerfilAntes,
+                                Notify("Seu acesso foi atualizado: agora seu perfil é " & nfNomePerfil & ".", NotificationType.Information, 4000),
+                                nfLancaEm <> varPodeAntes,
+                                Notify(If(IsBlank(nfLancaEm), "Seu acesso foi atualizado: agora é só consulta.", "Seu acesso foi atualizado: agora você lança em " & nfLancaEm & "."), NotificationType.Information, 4000)
+                            )
+                        );
+                        If(
+                            Concat(colSyncCad, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colCad, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                            ClearCollect(colCad, colSyncCad);
+                            Set(varHorasEstorno, Coalesce(LookUp(colCad, Tipo = "PARAMETRO" && Title = "HORAS_ESTORNO_PROPRIO").Valor, 24));
+                            Set(varDiaSemana, Coalesce(LookUp(colCad, Tipo = "PARAMETRO" && Title = "DIA_INICIO_SEMANA").Valor, 2))
+                        );
+                        If(Concat(colSyncMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colMur, colSyncMur));
+                        If(Concat(colSyncInsp, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colInsp, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colInsp, colSyncInsp));
+                        If(Concat(colSyncSemana, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colMovSemana, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colMovSemana, colSyncSemana));
+                        If(Concat(colSyncMovMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colMovMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colMovMur, colSyncMovMur));
+                        Set(varUltimaSync, Now())
+                    )
+                );
+                Set(varSincronizando, false)
+            )
+          Visible: =false
+          X: =0
+          Y: =0
+          Width: =1
+          Height: =1

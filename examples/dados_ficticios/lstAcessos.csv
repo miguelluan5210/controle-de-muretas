@@ -1,0 +1,5 @@
+Email,Nome,Matricula,Perfil,CodLocal,Ativo
+ana.souza@exemplo.com,Ana Souza,90000001,ADMIN,*,True
+bruno.lima@exemplo.com,Bruno Lima,90000002,LANCADOR,LOCAL-1,True
+carla.mendes@exemplo.com,Carla Mendes,90000003,LANCADOR,LOCAL-2,True
+diego.rocha@exemplo.com,Diego Rocha,90000004,LANCADOR,LOCAL-2,True

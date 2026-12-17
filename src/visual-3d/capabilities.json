@@ -1,0 +1,106 @@
+{
+  "dataRoles": [
+    {
+      "displayName": "Forno",
+      "name": "forno",
+      "kind": "Grouping"
+    },
+    {
+      "displayName": "Situação (código)",
+      "name": "situacao",
+      "kind": "Measure"
+    },
+    {
+      "displayName": "Trecho",
+      "name": "trecho",
+      "kind": "Measure"
+    },
+    {
+      "displayName": "Há quanto tempo (texto)",
+      "name": "desde",
+      "kind": "Measure"
+    },
+    {
+      "displayName": "Última inspeção (texto)",
+      "name": "inspecao",
+      "kind": "Measure"
+    },
+    {
+      "displayName": "Observação",
+      "name": "observacao",
+      "kind": "Measure"
+    }
+  ],
+  "objects": {},
+  "dataViewMappings": [
+    {
+      "conditions": [
+        {
+          "forno": {
+            "max": 1
+          },
+          "situacao": {
+            "max": 1
+          },
+          "trecho": {
+            "max": 1
+          },
+          "desde": {
+            "max": 1
+          },
+          "inspecao": {
+            "max": 1
+          },
+          "observacao": {
+            "max": 1
+          }
+        }
+      ],
+      "categorical": {
+        "categories": {
+          "for": {
+            "in": "forno"
+          },
+          "dataReductionAlgorithm": {
+            "top": {
+              "count": 30000
+            }
+          }
+        },
+        "values": {
+          "select": [
+            {
+              "bind": {
+                "to": "situacao"
+              }
+            },
+            {
+              "bind": {
+                "to": "trecho"
+              }
+            },
+            {
+              "bind": {
+                "to": "desde"
+              }
+            },
+            {
+              "bind": {
+                "to": "inspecao"
+              }
+            },
+            {
+              "bind": {
+                "to": "observacao"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "supportsLandingPage": true,
+  "supportsEmptyDataView": true,
+  "supportsHighlight": false,
+  "privileges": []
+}

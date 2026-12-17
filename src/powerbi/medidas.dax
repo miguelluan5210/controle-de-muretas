@@ -1,0 +1,300 @@
+// ===== Tabela: _Medidas =====
+
+Muretas =
+COUNTROWS ( lstMuretas ) + 0
+
+Quebradas =
+CALCULATE ( COUNTROWS ( lstMuretas ), KEEPFILTERS ( lstMuretas[Situacao] = "QUEBRADA" ) ) + 0
+
+Parciais =
+CALCULATE ( COUNTROWS ( lstMuretas ), KEEPFILTERS ( lstMuretas[Situacao] = "PARCIAL" ) ) + 0
+
+OK =
+CALCULATE ( COUNTROWS ( lstMuretas ), KEEPFILTERS ( lstMuretas[Situacao] = "OK" ) ) + 0
+
+Sem registro =
+CALCULATE ( COUNTROWS ( lstMuretas ), KEEPFILTERS ( lstMuretas[Situacao] = "SEM_REGISTRO" ) ) + 0
+
+Trechos =
+COUNTROWS ( dTrecho ) + 0
+
+Trechos com quebrada =
+CALCULATE ( DISTINCTCOUNT ( lstMuretas[ChaveTrecho] ), KEEPFILTERS ( lstMuretas[Situacao] = "QUEBRADA" ) ) + 0
+
+Inspecionados na semana =
+VAR semana = MAX ( Config[InicioSemana] )
+RETURN
+    CALCULATE ( DISTINCTCOUNT ( lstInspecoes[ChaveTrecho] ), REMOVEFILTERS ( dCalendario ), lstInspecoes[InicioSemana] = semana ) + 0
+
+Valor inspeção da semana =
+[Inspecionados na semana] & " de " & [Trechos]
+
+Última inspeção =
+VAR d = CALCULATE ( MAX ( lstInspecoes[DataHoraInspecao] ), REMOVEFILTERS ( dCalendario ) )
+RETURN
+    IF ( ISBLANK ( d ), "Ainda não teve", FORMAT ( d, "dd/MM/yyyy" ) )
+
+Texto quebradas =
+VAR t = [Trechos com quebrada]
+RETURN
+    IF ( t = 0, "nenhum trecho com quebrada", "em " & t & IF ( t = 1, " trecho", " trechos" ) )
+
+Trechos com parcial =
+CALCULATE ( DISTINCTCOUNT ( lstMuretas[ChaveTrecho] ), KEEPFILTERS ( lstMuretas[Situacao] = "PARCIAL" ) ) + 0
+
+Texto parciais =
+VAR t = [Trechos com parcial]
+RETURN
+    IF ( t = 0, "nenhum trecho com parcial", "em " & t & IF ( t = 1, " trecho", " trechos" ) )
+
+Texto OK =
+VAR base = [Muretas] - [Sem registro]
+RETURN
+    IF ( base = 0, "sem situação registrada", FORMAT ( DIVIDE ( [OK], base ), "0%" ) & " das registradas" )
+
+Texto sem registro =
+IF ( [Sem registro] = 0, "todas já têm situação", "esperando o 1º lançamento" )
+
+Texto inspeção =
+VAR s = MAX ( Config[InicioSemana] )
+RETURN
+    "semana de " & FORMAT ( s, "dd/MM" ) & " a " & FORMAT ( s + 6, "dd/MM" )
+
+Título trechos =
+VAR n = CALCULATE ( COUNTROWS ( dTrecho ), dTrecho[TemDano] = TRUE () ) + 0
+RETURN
+    IF ( n = 0, "Nenhum trecho com dano", n & IF ( n = 1, " trecho com dano", " trechos com dano" ) )
+
+Texto muretas da lista =
+VAR n = [Muretas]
+RETURN
+    IF ( n = 0, "Nenhuma mureta com esses filtros", n & IF ( n = 1, " mureta", " muretas" ) )
+
+Mapa situação =
+SELECTEDVALUE ( lstMuretas[Situacao] )
+
+Mapa trecho =
+SELECTEDVALUE ( lstMuretas[Trecho] )
+
+Mapa desde =
+VAR d = SELECTEDVALUE ( lstMuretas[DataSituacao] )
+VAR dias = SELECTEDVALUE ( lstMuretas[DiasNaSituacao] )
+RETURN
+    IF (
+        ISBLANK ( [Mapa situação] ), BLANK (),
+        IF (
+            ISBLANK ( dias ),
+            "Esperando o 1º lançamento",
+            "Assim desde " & FORMAT ( d, "dd/MM/yyyy" ) & IF ( dias > 0, " (" & dias & IF ( dias = 1, " dia", " dias" ) & ")", "" )
+        )
+    )
+
+Mapa inspeção =
+-- o lançamento da semana é do trecho, então busco pelo trecho da mureta
+VAR trecho = SELECTEDVALUE ( lstMuretas[ChaveTrecho] )
+VAR d = CALCULATE ( MAX ( lstInspecoes[DataHoraInspecao] ), REMOVEFILTERS ( dCalendario ), lstInspecoes[ChaveTrecho] = trecho )
+RETURN
+    IF ( NOT ISBLANK ( [Mapa situação] ) && NOT ISBLANK ( d ), "Trecho lançado em " & FORMAT ( d, "dd/MM/yyyy" ) )
+
+Mapa observação =
+SELECTEDVALUE ( lstMuretas[UltimaObs] )
+
+Quebradas no dia =
+-- situação no último dia do período do gráfico, tirada do histórico: vale a movimentação q tava valendo naquele dia
+VAR hoje = MAX ( Config[Hoje] )
+VAR fim = MIN ( MAX ( dCalendario[Data] ), hoje ) + 1
+VAR comeco = CALCULATE ( MIN ( lstMovimentacoes[DataHoraMov] ), REMOVEFILTERS () )
+RETURN
+    IF (
+        MIN ( dCalendario[Data] ) <= hoje && fim > comeco,
+        CALCULATE (
+            COUNTROWS ( lstMovimentacoes ),
+            REMOVEFILTERS ( dCalendario ),
+            lstMovimentacoes[SituacaoPosterior] = "QUEBRADA",
+            lstMovimentacoes[StatusGravacao] <> "FALHA_SITUACAO",
+            lstMovimentacoes[DataHoraMov] < fim,
+            lstMovimentacoes[ValeAte] >= fim
+        ) + 0
+    )
+
+Parciais no dia =
+-- situação no último dia do período do gráfico, tirada do histórico: vale a movimentação q tava valendo naquele dia
+VAR hoje = MAX ( Config[Hoje] )
+VAR fim = MIN ( MAX ( dCalendario[Data] ), hoje ) + 1
+VAR comeco = CALCULATE ( MIN ( lstMovimentacoes[DataHoraMov] ), REMOVEFILTERS () )
+RETURN
+    IF (
+        MIN ( dCalendario[Data] ) <= hoje && fim > comeco,
+        CALCULATE (
+            COUNTROWS ( lstMovimentacoes ),
+            REMOVEFILTERS ( dCalendario ),
+            lstMovimentacoes[SituacaoPosterior] = "PARCIAL",
+            lstMovimentacoes[StatusGravacao] <> "FALHA_SITUACAO",
+            lstMovimentacoes[DataHoraMov] < fim,
+            lstMovimentacoes[ValeAte] >= fim
+        ) + 0
+    )
+
+OK no dia =
+-- situação no último dia do período do gráfico, tirada do histórico: vale a movimentação q tava valendo naquele dia
+VAR hoje = MAX ( Config[Hoje] )
+VAR fim = MIN ( MAX ( dCalendario[Data] ), hoje ) + 1
+VAR comeco = CALCULATE ( MIN ( lstMovimentacoes[DataHoraMov] ), REMOVEFILTERS () )
+RETURN
+    IF (
+        MIN ( dCalendario[Data] ) <= hoje && fim > comeco,
+        CALCULATE (
+            COUNTROWS ( lstMovimentacoes ),
+            REMOVEFILTERS ( dCalendario ),
+            lstMovimentacoes[SituacaoPosterior] = "OK",
+            lstMovimentacoes[StatusGravacao] <> "FALHA_SITUACAO",
+            lstMovimentacoes[DataHoraMov] < fim,
+            lstMovimentacoes[ValeAte] >= fim
+        ) + 0
+    )
+
+% OK no dia =
+-- em cima das muretas q já tinham situação lançada naquele dia, senão a sala pela metade parece melhor do q tá
+VAR total = [OK no dia] + [Parciais no dia] + [Quebradas no dia]
+RETURN
+    IF ( total > 0, DIVIDE ( [OK no dia], total ) )
+
+% parcial no dia =
+-- em cima das muretas q já tinham situação lançada naquele dia, senão a sala pela metade parece melhor do q tá
+VAR total = [OK no dia] + [Parciais no dia] + [Quebradas no dia]
+RETURN
+    IF ( total > 0, DIVIDE ( [Parciais no dia], total ) )
+
+% quebrada no dia =
+-- em cima das muretas q já tinham situação lançada naquele dia, senão a sala pela metade parece melhor do q tá
+VAR total = [OK no dia] + [Parciais no dia] + [Quebradas no dia]
+RETURN
+    IF ( total > 0, DIVIDE ( [Quebradas no dia], total ) )
+
+Pioraram =
+COUNTROWS ( FILTER ( lstMovimentacoes, lstMovimentacoes[Sentido] = "Piorou" ) )
+
+Melhoraram =
+COUNTROWS ( FILTER ( lstMovimentacoes, lstMovimentacoes[Sentido] = "Melhorou" ) )
+
+Valor pioraram =
+[Pioraram] + 0
+
+Valor melhoraram =
+[Melhoraram] + 0
+
+Trechos inspecionados =
+COUNTROWS ( lstInspecoes )
+
+Valor inspeções =
+[Trechos inspecionados] + 0
+
+% trechos inspecionados =
+-- por semana: quantos dos trechos tiveram lançamento
+IF ( MIN ( dCalendario[Data] ) <= MAX ( Config[Hoje] ), DIVIDE ( DISTINCTCOUNT ( lstInspecoes[ChaveTrecho] ), [Trechos] ) )
+
+Quebradas há 30 dias =
+VAR alvo = MAX ( Config[Hoje] ) - 30
+VAR comeco = CALCULATE ( MIN ( lstMovimentacoes[DataMov] ), REMOVEFILTERS () )
+RETURN
+    IF ( NOT ISBLANK ( comeco ) && comeco <= alvo, CALCULATE ( [Quebradas no dia], REMOVEFILTERS ( dCalendario ), dCalendario[Data] = alvo ) )
+
+Texto quebradas há 30 dias =
+VAR antes = [Quebradas há 30 dias]
+VAR comeco = CALCULATE ( MIN ( lstMovimentacoes[DataMov] ), REMOVEFILTERS () )
+RETURN
+    IF (
+        ISBLANK ( antes ),
+        IF ( ISBLANK ( comeco ), "ainda sem histórico", "histórico começa em " & FORMAT ( comeco, "dd/MM" ) ),
+        "eram " & antes & " há 30 dias"
+    )
+
+Divergências =
+CALCULATE ( COUNTROWS ( lstMuretas ), lstMuretas[Diverge] = TRUE () ) + 0
+
+Falhas de gravação =
+CALCULATE ( COUNTROWS ( lstMovimentacoes ), REMOVEFILTERS ( dCalendario ), lstMovimentacoes[FalhaPendente] = TRUE () ) + 0
+
+Lançamentos fora de ordem =
+CALCULATE ( COUNTROWS ( lstMovimentacoes ), REMOVEFILTERS ( dCalendario ), lstMovimentacoes[ForaDeOrdem] = TRUE () ) + 0
+
+Pontos pra conferir =
+[Divergências] + [Falhas de gravação] + [Lançamentos fora de ordem]
+
+Texto conferência =
+IF (
+    [Pontos pra conferir] = 0,
+    "✓  A situação confere com o histórico · nenhuma falha de gravação pendente",
+    "⚠  " & [Divergências] & " com situação diferente do histórico · " & [Falhas de gravação] & " com falha de gravação · " & [Lançamentos fora de ordem] & " fora de ordem"
+)
+
+Ajuda conferência =
+"Situação diferente: olhe a mureta na rua e lance a situação certa no app.  "
+    & "Falha de gravação: o lançamento gravou, mas a mureta não mudou; lance de novo no app e a falha sai da lista.  "
+    & "Fora de ordem: dois lançamentos partiram da mesma situação, ou alguém mexeu direto na lista."
+
+Botão conferência =
+VAR n = [Pontos pra conferir]
+RETURN
+    IF ( n = 0, "✓  Situações conferem", "⚠  Conferir " & n & IF ( n = 1, " ponto", " pontos" ) )
+
+Cor badge =
+IF ( [Quebradas] > 0, "#C4291C", "#FFFFFF" )
+
+Badge quebradas =
+IF ( [Quebradas] > 0, FORMAT ( [Quebradas], "0" ), " " )
+
+Cor quebradas =
+IF ( [Quebradas] > 0, "#C4291C", "#5F6680" )
+
+Cor parciais =
+IF ( [Parciais] > 0, "#8A5000", "#5F6680" )
+
+Cor situação fundo =
+SWITCH ( SELECTEDVALUE ( lstMuretas[Situacao] ), "QUEBRADA", "#FDECEA", "PARCIAL", "#FFF4E0", "OK", "#E7F5EC", "#EEF1F6" )
+
+Cor situação texto =
+SWITCH ( SELECTEDVALUE ( lstMuretas[Situacao] ), "QUEBRADA", "#A3241A", "PARCIAL", "#8A5000", "OK", "#1A7A43", "#5F6680" )
+
+Cor conferência =
+IF ( [Pontos pra conferir] > 0, "#A3241A", "#1A7A43" )
+
+Cor botão conferência =
+IF ( [Pontos pra conferir] > 0, "#A3241A", "#1A7A43" )
+
+Fundo botão conferência =
+IF ( [Pontos pra conferir] > 0, "#FDECEA", "#F2F4F8" )
+
+Cor atualizado =
+IF ( [Dados desatualizados], "#A3241A", "#5F6680" )
+
+Dados desatualizados =
+VAR ultimaAtualizacao = MAX ( Config[AtualizadoEm] )
+VAR fusoHoras = COALESCE ( MAX ( Config[Fuso] ), -3 )
+VAR agoraLocal = UTCNOW () + fusoHoras / 24
+RETURN
+    NOT ISBLANK ( ultimaAtualizacao ) && INT ( ultimaAtualizacao ) < INT ( agoraLocal )
+
+Atualizado em =
+VAR d = MAX ( Config[AtualizadoEm] )
+VAR quando = FORMAT ( d, "dd/MM" ) & " às " & FORMAT ( d, "HH:mm" )
+RETURN
+    IF ( [Dados desatualizados], "⚠ Desatualizado: " & quando, "Atualizado em " & quando )
+
+Link do app =
+MAX ( Config[UrlApp] )
+
+Subtítulo hoje =
+VAR d = MAX ( Config[Hoje] )
+VAR dia = SWITCH ( WEEKDAY ( d, 2 ), 1, "Segunda", 2, "Terça", 3, "Quarta", 4, "Quinta", 5, "Sexta", 6, "Sábado", "Domingo" )
+VAR mes = SWITCH ( MONTH ( d ), 1, "janeiro", 2, "fevereiro", 3, "março", 4, "abril", 5, "maio", 6, "junho", 7, "julho", 8, "agosto", 9, "setembro", 10, "outubro", 11, "novembro", "dezembro" )
+VAR n = [Muretas]
+VAR locais = IF ( ISFILTERED ( dTrecho[CodSala] ), " · " & CONCATENATEX ( VALUES ( dTrecho[CodSala] ), dTrecho[CodSala], ", " ), "" )
+VAR quando = IF ( [Dados desatualizados], "⚠ Dados de " & LOWER ( dia ), dia ) & ", " & DAY ( d ) & " de " & mes
+RETURN
+    quando & " · " & n & IF ( n = 1, " mureta", " muretas" ) & locais
+
+Subtítulo mapa =
+VAR salas = IF ( ISFILTERED ( dTrecho[CodSala] ), CONCATENATEX ( VALUES ( dTrecho[CodSala] ), dTrecho[CodSala], ", ", dTrecho[CodSala] ), "Todas as salas" )
+RETURN
+    salas & " · " & [Quebradas] & IF ( [Quebradas] = 1, " quebrada e ", " quebradas e " ) & [Parciais] & IF ( [Parciais] = 1, " parcial", " parciais" )

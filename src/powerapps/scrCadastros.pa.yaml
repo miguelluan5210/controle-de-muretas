@@ -1,0 +1,2836 @@
+Screens:
+  scrCadastros:
+    Properties:
+      Fill: =nfFundo
+      OnVisible: |-
+        =UpdateContext({locFolha: "", locTeclado: false});
+        Set(varGravando, false);
+        If(
+            !IsBlank(varPerfil),
+            ClearCollect(colAcessosTodos, lstAcessos);
+            UpdateIf(colAcessosTodos, true, {Perfil: Switch(Upper(Trim(Perfil)), "ADMINISTRADOR", "ADMIN", "LANÇADOR", "LANCADOR", "LANCADORA", "LANCADOR", "LANÇADORA", "LANCADOR", Upper(Trim(Perfil)))})
+        );
+        If(
+            DateDiff(Coalesce(varUltimaSync, DateAdd(Now(), -1, TimeUnit.Days)), Now(), TimeUnit.Seconds) >= 10,
+            // sincronização: relê acesso, cadastros e muretas do local sem atrapalhar quem tá lançando
+            If(
+                !IsBlank(varPerfil) && Connection.Connected && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && IsBlank(locFolha) &&
+                (!varSincronizando || DateDiff(varSyncInicio, Now(), TimeUnit.Seconds) > 120),
+                Set(varSincronizando, true);
+                Set(varSyncInicio, Now());
+                // virou a semana com o app aberto: troca a semana antes de ler
+                Set(varInicioSemana, DateAdd(Today(), -Mod(Weekday(Today()) - varDiaSemana + 7, 7), TimeUnit.Days));
+                Set(varAnoSemana, With({q: DateAdd(varInicioSemana, 3, TimeUnit.Days)}, Year(q) & "-S" & Text(RoundDown(DateDiff(Date(Year(q), 1, 1), q, TimeUnit.Days) / 7, 0) + 1, "00")));
+                With(
+                    {wRev: varRevisao, wDias: varHistDias, wForno: varForno},
+                    Set(varSyncOk, true);
+                    IfError(Refresh(lstAcessos), Set(varSyncOk, false));
+                    IfError(Refresh(lstCadastros), Set(varSyncOk, false));
+                    IfError(Refresh(lstMuretas), Set(varSyncOk, false));
+                    IfError(Refresh(lstMovimentacoes), Set(varSyncOk, false));
+                    IfError(Refresh(lstInspecoes), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncAcessos, Filter(lstAcessos, Email = nfEmail)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncCad, lstCadastros), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncMarca, FirstN(Sort(lstMuretas, Modificado, SortOrder.Descending), 1)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncInsp, Filter(lstInspecoes, AnoSemana = varAnoSemana)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncSemana, Filter(lstMovimentacoes, Tipo = "MUDANCA" && DataHoraMov >= varInicioSemana)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncAcessosTodos, lstAcessos), Set(varSyncOk, false));
+                    // as muretas só são lidas inteiras se a última alteração da lista for outra (poupa o SharePoint)
+                    If(
+                        varSyncOk && Concat(colSyncMarca, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(FirstN(Sort(colMur, Modificado, SortOrder.Descending), 1), ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                        IfError(ClearCollect(colSyncMur, lstMuretas), Set(varSyncOk, false));
+                        true,
+                        ClearCollect(colSyncMur, colMur);
+                        true
+                    );
+                    // só aplica se a leitura deu certo e nada mudou enquanto lia
+                    If(
+                        varSyncOk && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && IsBlank(locFolha) && varRevisao = wRev && varHistDias = wDias && varForno = wForno,
+                        If(
+                            Concat(Filter(colSyncAcessos, Coalesce(Ativo, true)), ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colAcessos, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                            Set(varPerfilAntes, varPerfil);
+                            Set(varPodeAntes, nfLancaEm);
+                            ClearCollect(colAcessos, Filter(colSyncAcessos, Coalesce(Ativo, true)));
+                            UpdateIf(colAcessos, true, {Perfil: Switch(Upper(Trim(Perfil)), "ADMINISTRADOR", "ADMIN", "LANÇADOR", "LANCADOR", "LANCADORA", "LANCADOR", "LANÇADORA", "LANCADOR", Upper(Trim(Perfil)))});
+                            Set(varPerfil, If(!IsBlank(LookUp(colAcessos, Perfil = "ADMIN")), "ADMIN", !IsBlank(LookUp(colAcessos, Perfil = "LANCADOR")), "LANCADOR", "CONSULTA"));
+                            If(
+                                varPerfil <> varPerfilAntes,
+                                Notify("Seu acesso foi atualizado: agora seu perfil é " & nfNomePerfil & ".", NotificationType.Information, 4000),
+                                nfLancaEm <> varPodeAntes,
+                                Notify(If(IsBlank(nfLancaEm), "Seu acesso foi atualizado: agora é só consulta.", "Seu acesso foi atualizado: agora você lança em " & nfLancaEm & "."), NotificationType.Information, 4000)
+                            )
+                        );
+                        If(
+                            Concat(colSyncCad, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colCad, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                            ClearCollect(colCad, colSyncCad);
+                            Set(varHorasEstorno, Coalesce(LookUp(colCad, Tipo = "PARAMETRO" && Title = "HORAS_ESTORNO_PROPRIO").Valor, 24));
+                            Set(varDiaSemana, Coalesce(LookUp(colCad, Tipo = "PARAMETRO" && Title = "DIA_INICIO_SEMANA").Valor, 2))
+                        );
+                        If(Concat(colSyncMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colMur, colSyncMur));
+                        If(Concat(colSyncInsp, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colInsp, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colInsp, colSyncInsp));
+                        If(Concat(colSyncSemana, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colMovSemana, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colMovSemana, colSyncSemana));
+                        If(Concat(colSyncAcessosTodos, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colAcessosTodos, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colAcessosTodos, colSyncAcessosTodos); UpdateIf(colAcessosTodos, true, {Perfil: Switch(Upper(Trim(Perfil)), "ADMINISTRADOR", "ADMIN", "LANÇADOR", "LANCADOR", "LANCADORA", "LANCADOR", "LANÇADORA", "LANCADOR", Upper(Trim(Perfil)))}));
+                        Set(varUltimaSync, Now())
+                    )
+                );
+                Set(varSincronizando, false)
+            )
+        )
+    Children:
+    - conRaizCad:
+        Control: GroupContainer@1.5.0
+        Variant: AutoLayout
+        Properties:
+          LayoutDirection: =LayoutDirection.Horizontal
+          DropShadow: =DropShadow.None
+          Fill: =nfFundo
+          BorderThickness: =0
+          LayoutGap: =0
+          X: =0
+          Y: =0
+          Width: =Parent.Width
+          Height: =Parent.Height
+        Children:
+        - conLateralCad:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =nfSuperficie
+              BorderThickness: =0
+              LayoutGap: =16
+              Visible: =!nfCelular
+              Width: =If(nfMenuLargo, 240, 84)
+              PaddingTop: =16
+              PaddingBottom: =20
+              PaddingLeft: =If(nfMenuLargo, 12, 10)
+              PaddingRight: =If(nfMenuLargo, 16, 10)
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - imgLogoLatCad:
+                Control: Image@2.2.3
+                Properties:
+                  Image: =MARCA_PREF_RGB
+                  ImagePosition: =ImagePosition.Fit
+                  TabIndex: =-1
+                  BorderThickness: =0
+                  AccessibleLabel: ="Logo"
+                  Width: =If(nfMenuLargo, 150, 64)
+                  Height: =If(nfMenuLargo, 72, 31)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =If(nfMenuLargo, AlignInContainer.Start, AlignInContainer.Center)
+            - galMenuLatCad:
+                Control: Gallery@2.15.0
+                Variant: Vertical
+                Properties:
+                  Items: =nfMenu
+                  TemplatePadding: =0
+                  ShowScrollbar: =false
+                  BorderThickness: =0
+                  Fill: =RGBA(0, 0, 0, 0)
+                  TabIndex: =0
+                  TemplateSize: =If(nfMenuLargo, 48, 62)
+                  AccessibleLabel: ="Menu"
+                  Height: =CountRows(nfMenu) * If(nfMenuLargo, 48, 62)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - conMenuLatSelCad:
+                    Control: GroupContainer@1.5.0
+                    Variant: ManualLayout
+                    Properties:
+                      DropShadow: =DropShadow.None
+                      Fill: =If(ThisItem.Tela = scrCadastros, nfAzulClaro, RGBA(0, 0, 0, 0))
+                      BorderThickness: =0
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      Width: =Parent.TemplateWidth
+                      Height: =If(nfMenuLargo, 44, 58)
+                      X: =0
+                      Y: =0
+                - icoMenuLatCad:
+                    Control: Classic/Icon@2.5.0
+                    Properties:
+                      Icon: =ThisItem.Icone
+                      Color: =If(ThisItem.Tela = scrCadastros, nfAzul, nfTexto)
+                      Width: =24
+                      Height: =24
+                      TabIndex: =-1
+                      X: =If(nfMenuLargo, 12, (Parent.TemplateWidth - 24) / 2)
+                      Y: =If(nfMenuLargo, 10, 8)
+                - lblMenuLatCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: =ThisItem.Texto
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =If(nfMenuLargo, 11.25, 9)
+                      FontWeight: =If(ThisItem.Tela = scrCadastros, FontWeight.Semibold, FontWeight.Normal)
+                      Color: =If(ThisItem.Tela = scrCadastros, nfAzul, nfTexto)
+                      X: =If(nfMenuLargo, 48, 0)
+                      Y: =If(nfMenuLargo, 0, 34)
+                      Width: =If(nfMenuLargo, Parent.TemplateWidth - 60, Parent.TemplateWidth)
+                      Height: =If(nfMenuLargo, 44, 18)
+                      Align: =If(nfMenuLargo, Align.Left, Align.Center)
+                - btnMenuLatCad:
+                    Control: Classic/Button@2.2.0
+                    Properties:
+                      Text: =""
+                      X: =0
+                      Y: =0
+                      Width: =Parent.TemplateWidth
+                      Height: =If(nfMenuLargo, 44, 58)
+                      OnSelect: |-
+                        =Set(varMurDetalhe, false);
+                        Set(varInspTrecho, "");
+                        Set(varIniVista, "TUDO");
+                        Navigate(ThisItem.Tela, ScreenTransition.None)
+                      Fill: =RGBA(0, 0, 0, 0)
+                      HoverFill: =RGBA(17, 22, 61, 0.04)
+                      PressedFill: =RGBA(17, 22, 61, 0.08)
+                      Color: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      BorderColor: =RGBA(0, 0, 0, 0)
+                      HoverBorderColor: =RGBA(0, 0, 0, 0)
+                      PressedBorderColor: =RGBA(0, 0, 0, 0)
+                      FocusedBorderThickness: =3
+                      FocusedBorderColor: =nfMarinho
+                      AutoDisableOnSelect: =false
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      Tooltip: =ThisItem.Texto
+            - lblEspacoLatCad:
+                Control: Label@2.5.1
+                Properties:
+                  Text: =""
+                  Font: =nfFonte
+                  PaddingTop: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =0
+                  PaddingRight: =0
+                  VerticalAlign: =VerticalAlign.Middle
+                  TabIndex: =-1
+                  Wrap: =false
+                  Size: =10.5
+                  Color: =nfTextoSec
+                  FillPortions: =1
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+            - conUsuarioLatCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Horizontal
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =10
+                  Height: =40
+                  LayoutAlignItems: =LayoutAlignItems.Center
+                  LayoutJustifyContent: =If(nfMenuLargo, LayoutJustifyContent.Start, LayoutJustifyContent.Center)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - conAvatarLatCad:
+                    Control: GroupContainer@1.5.0
+                    Variant: ManualLayout
+                    Properties:
+                      DropShadow: =DropShadow.None
+                      Fill: =nfAzulClaro
+                      BorderThickness: =0
+                      RadiusTopLeft: =18
+                      RadiusTopRight: =18
+                      RadiusBottomLeft: =18
+                      RadiusBottomRight: =18
+                      Width: =36
+                      Height: =36
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Center
+                    Children:
+                    - lblAvatarLatCad:
+                        Control: Label@2.5.1
+                        Properties:
+                          Text: =nfIniciais
+                          Font: =nfFonte
+                          PaddingTop: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          PaddingRight: =0
+                          VerticalAlign: =VerticalAlign.Middle
+                          TabIndex: =-1
+                          Wrap: =false
+                          Size: =10.5
+                          FontWeight: =FontWeight.Semibold
+                          Color: =nfAzul
+                          X: =0
+                          Y: =0
+                          Width: =36
+                          Height: =36
+                          Align: =Align.Center
+                - conUsuarioLatTxtCad:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Vertical
+                      DropShadow: =DropShadow.None
+                      Fill: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      LayoutGap: =0
+                      Visible: =nfMenuLargo
+                      LayoutJustifyContent: =LayoutJustifyContent.Center
+                      FillPortions: =1
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - lblUsuarioLatCad:
+                        Control: Label@2.5.1
+                        Properties:
+                          Text: =nfNomeCurto
+                          Font: =nfFonte
+                          PaddingTop: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          PaddingRight: =0
+                          VerticalAlign: =VerticalAlign.Middle
+                          TabIndex: =-1
+                          Wrap: =false
+                          Size: =10.5
+                          FontWeight: =FontWeight.Semibold
+                          Color: =nfTexto
+                          Height: =20
+                          Tooltip: =Coalesce(varUsuario.Nome, nfEmail)
+                          FillPortions: =0
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+                    - lblPerfilLatCad:
+                        Control: Label@2.5.1
+                        Properties:
+                          Text: =nfNomePerfil
+                          Font: =nfFonte
+                          PaddingTop: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          PaddingRight: =0
+                          VerticalAlign: =VerticalAlign.Middle
+                          TabIndex: =-1
+                          Wrap: =false
+                          Size: =10.5
+                          Color: =nfTextoSec
+                          Height: =18
+                          FillPortions: =0
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+        - recLateralLinhaCad:
+            Control: Rectangle@2.3.0
+            Properties:
+              Fill: =nfLinha
+              BorderThickness: =0
+              TabIndex: =-1
+              Width: =1
+              Visible: =!nfCelular
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+        - conPrincipalCad:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =0
+              FillPortions: =1
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - conTopoCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Horizontal
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =0
+                  Visible: =nfCelular
+                  Height: =60
+                  LayoutJustifyContent: =LayoutJustifyContent.SpaceBetween
+                  LayoutAlignItems: =LayoutAlignItems.Center
+                  PaddingLeft: =Max(4, nfMargem - 12)
+                  PaddingRight: =nfMargem
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - imgLogoTopoCad:
+                    Control: Image@2.2.3
+                    Properties:
+                      Image: =MARCA_PREF_RGB
+                      ImagePosition: =ImagePosition.Fit
+                      TabIndex: =-1
+                      BorderThickness: =0
+                      AccessibleLabel: ="Logo"
+                      Width: =108
+                      Height: =52
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Center
+            - lblSemRedeCad:
+                Control: Label@2.5.1
+                Properties:
+                  Text: ="Sem conexão. Você pode olhar, mas para salvar espere a internet voltar."
+                  Font: =nfFonte
+                  PaddingTop: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =nfMargem
+                  PaddingRight: =nfMargem
+                  VerticalAlign: =VerticalAlign.Middle
+                  TabIndex: =-1
+                  Wrap: =true
+                  Size: =10.5
+                  FontWeight: =FontWeight.Semibold
+                  Color: =nfVermelhoTexto
+                  Visible: =nfSemRede
+                  Fill: =nfVermelhoFundo
+                  Height: =If(nfCelular, 60, 40)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+            - lblAvisoBaseCad:
+                Control: Label@2.5.1
+                Properties:
+                  Text: '="Seu e-mail (" & varUsuario.Email & ") não está na base de funcionários: os lançamentos vão sem matrícula. Seu perfil aqui é " & nfNomePerfil & "."'
+                  Font: =nfFonte
+                  PaddingTop: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =nfMargem
+                  PaddingRight: =nfMargem
+                  VerticalAlign: =VerticalAlign.Middle
+                  TabIndex: =-1
+                  Wrap: =true
+                  Size: =10.5
+                  Color: =nfAmbarTexto
+                  Visible: =!IsBlank(varUsuario) && !varUsuario.NaBase
+                  Fill: =nfAmbarFundo
+                  Height: =If(nfCelular, 60, 36)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+            - conConteudoCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =14
+                  PaddingTop: =If(nfCelular, 4, 28)
+                  PaddingBottom: =20
+                  PaddingLeft: =nfMargem
+                  PaddingRight: =nfMargem
+                  FillPortions: =1
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - conTitCad:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Horizontal
+                      DropShadow: =DropShadow.None
+                      Fill: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      LayoutGap: =12
+                      Height: =62
+                      LayoutAlignItems: =LayoutAlignItems.Center
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - conTitTxtCad:
+                        Control: GroupContainer@1.5.0
+                        Variant: AutoLayout
+                        Properties:
+                          LayoutDirection: =LayoutDirection.Vertical
+                          DropShadow: =DropShadow.None
+                          Fill: =RGBA(0, 0, 0, 0)
+                          BorderThickness: =0
+                          LayoutGap: =0
+                          Height: =62
+                          FillPortions: =1
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Center
+                        Children:
+                        - lblTituloCad:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: ="Cadastros"
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =22.5
+                              FontWeight: =FontWeight.Bold
+                              Color: =nfMarinho
+                              Height: =40
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                        - lblSubCad:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: '=If(nfAdmin, "Acessos ativos: " & CountRows(Filter(colAcessosTodos, Coalesce(Ativo, true))) & If(nfCelular, "", " · quem não está aqui entra como consulta"), "Acesso restrito")'
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =11.25
+                              Color: =nfTextoSec
+                              Height: =22
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                - conFiltrosCad:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Horizontal
+                      DropShadow: =DropShadow.None
+                      Fill: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      LayoutGap: =10
+                      Height: =44
+                      Visible: =nfAdmin
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - conBuscaCad:
+                        Control: GroupContainer@1.5.0
+                        Variant: AutoLayout
+                        Properties:
+                          LayoutDirection: =LayoutDirection.Horizontal
+                          DropShadow: =DropShadow.None
+                          Fill: =nfSuperficie
+                          BorderThickness: =0
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          LayoutGap: =6
+                          Height: =44
+                          LayoutAlignItems: =LayoutAlignItems.Center
+                          PaddingRight: =4
+                          PaddingLeft: =12
+                          FillPortions: =1
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+                        Children:
+                        - icoBuscaCad:
+                            Control: Classic/Icon@2.5.0
+                            Properties:
+                              Icon: =Icon.Search
+                              Color: =nfTextoSec
+                              Width: =18
+                              Height: =18
+                              TabIndex: =-1
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Center
+                        - txtBuscaCad:
+                            Control: Classic/TextInput@2.3.2
+                            Properties:
+                              HintText: ="Digite o nome, e-mail ou matrícula"
+                              Default: =""
+                              Font: =nfFonte
+                              Size: =12
+                              Color: =nfTexto
+                              Height: =44
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderColor: =nfAzul
+                              FocusedBorderThickness: =2
+                              PaddingLeft: =4
+                              PaddingRight: =14
+                              DisabledFill: =nfFundo
+                              DisabledColor: =nfTextoSec
+                              DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              AccessibleLabel: ="Buscar acesso"
+                              FillPortions: =1
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Center
+                              Clear: =true
+                              DelayOutput: =true
+                    - btnNovoCad:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: =If(nfCelular, "Novo", "Novo acesso")
+                          OnSelect: |-
+                            =ClearCollect(colAlcance, {Id: "*", Texto: "Todas as salas"});
+                            Collect(colAlcance, ForAll(nfLocais As l, {Id: l.Title, Texto: Substitute(l.'Nome (field_2)', "Salas Fornos", "Salas")}));
+                            UpdateContext({locFolha: "ACESSO", locTeclado: false, locAcesso: LookUp(lstAcessos, ID = -1), locPerfil: "LANCADOR", locLocalAcesso: "*", locAtivo: true, locUNome: "", locUEmail: "", locUMat: "", locMao: false});
+                            Reset(txtUBuscaCad);
+                            Reset(txtEmailCad);
+                            Reset(txtNomeCad);
+                            Reset(txtMatCad)
+                          Font: =nfFonte
+                          Size: =12
+                          FontWeight: =FontWeight.Semibold
+                          Height: =44
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          DisabledFill: =nfDesab
+                          DisabledColor: =nfTextoTer
+                          DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                          AutoDisableOnSelect: =true
+                          HoverColor: =Color.White
+                          PressedColor: =Color.White
+                          PaddingTop: =0
+                          PaddingRight: =8
+                          PaddingBottom: =0
+                          PaddingLeft: =8
+                          RadiusTopLeft: =14
+                          RadiusTopRight: =14
+                          RadiusBottomLeft: =14
+                          RadiusBottomRight: =14
+                          Fill: =nfAzul
+                          Color: =Color.White
+                          HoverFill: =nfAzulEscuro
+                          PressedFill: =nfMarinho
+                          Width: =If(nfCelular, 84, 150)
+                          FillPortions: =0
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Center
+                - conNovaCad:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =If(nfCelular, LayoutDirection.Vertical, LayoutDirection.Horizontal)
+                      DropShadow: =DropShadow.None
+                      Fill: =nfSuperficie
+                      BorderThickness: =0
+                      RadiusTopLeft: =16
+                      RadiusTopRight: =16
+                      RadiusBottomLeft: =16
+                      RadiusBottomRight: =16
+                      LayoutGap: =12
+                      PaddingTop: =14
+                      PaddingRight: =18
+                      PaddingBottom: =14
+                      PaddingLeft: =18
+                      Height: =If(nfCelular, 14 + 66 + 12 + 44 + 14, App.Width < 1024, 94, 72)
+                      Visible: =nfAdmin && !varCarregando && !IsEmpty(nfSalasNovas)
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - conNovaTxtCad:
+                        Control: GroupContainer@1.5.0
+                        Variant: AutoLayout
+                        Properties:
+                          LayoutDirection: =LayoutDirection.Vertical
+                          DropShadow: =DropShadow.None
+                          Fill: =RGBA(0, 0, 0, 0)
+                          BorderThickness: =0
+                          LayoutGap: =2
+                          Height: =24 + If(App.Width < 1024, 40, 20)
+                          Width: =Parent.Width
+                          FillPortions: =If(nfCelular, 0, 1)
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =If(nfCelular, AlignInContainer.Stretch, AlignInContainer.Center)
+                        Children:
+                        - lblNovaTitCad:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =First(nfSalasNovas).Sala & " ainda não tem mureta na lista"
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =12
+                              FontWeight: =FontWeight.Semibold
+                              Color: =nfTexto
+                              Height: =22
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                        - lblNovaSubCad:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: ="Depois de cadastrada, ela aparece no mapa e no lançamento da semana."
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =true
+                              Size: =10.5
+                              Color: =nfTextoSec
+                              Height: =If(App.Width < 1024, 40, 20)
+                              FillPortions: =0
+                              LayoutMinWidth: =0
+                              LayoutMinHeight: =0
+                              AlignInContainer: =AlignInContainer.Stretch
+                    - btnNovaCad:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: ="Cadastrar " & First(nfSalasNovas).Sala
+                          OnSelect: |-
+                            =Set(varSalaNova, First(nfSalasNovas));
+                            UpdateContext({locFolha: "SALA"})
+                          Font: =nfFonte
+                          Size: =11.25
+                          FontWeight: =FontWeight.Semibold
+                          Height: =44
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          DisabledFill: =nfDesab
+                          DisabledColor: =nfTextoTer
+                          DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                          AutoDisableOnSelect: =true
+                          HoverColor: =nfAzul
+                          PressedColor: =nfAzul
+                          PaddingTop: =0
+                          PaddingRight: =8
+                          PaddingBottom: =0
+                          PaddingLeft: =8
+                          RadiusTopLeft: =14
+                          RadiusTopRight: =14
+                          RadiusBottomLeft: =14
+                          RadiusBottomRight: =14
+                          Fill: =nfAzulClaro
+                          Color: =nfAzul
+                          HoverFill: =nfAzulClaroHover
+                          PressedFill: =nfAzulClaroForte
+                          Width: =190
+                          FillPortions: =0
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =If(nfCelular, AlignInContainer.Stretch, AlignInContainer.Center)
+                - conNegadoCad:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Horizontal
+                      DropShadow: =DropShadow.None
+                      Fill: =nfAmbarFundo
+                      BorderThickness: =0
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      LayoutGap: =0
+                      LayoutAlignItems: =LayoutAlignItems.Stretch
+                      PaddingTop: =8
+                      PaddingRight: =14
+                      PaddingBottom: =8
+                      PaddingLeft: =14
+                      Height: =If(nfCelular, 64, 56)
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                      Visible: =!nfAdmin
+                    Children:
+                    - lblNegadoCad:
+                        Control: Label@2.5.1
+                        Properties:
+                          Text: ="Só o administrador mexe nos cadastros. Se precisar, peça a quem cuida do app."
+                          Font: =nfFonte
+                          PaddingTop: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          PaddingRight: =0
+                          VerticalAlign: =VerticalAlign.Middle
+                          TabIndex: =-1
+                          Wrap: =true
+                          Size: =10.5
+                          Color: =nfAmbarTexto
+                          FillPortions: =1
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                          AlignInContainer: =AlignInContainer.Stretch
+                - conListaCad:
+                    Control: GroupContainer@1.5.0
+                    Variant: ManualLayout
+                    Properties:
+                      DropShadow: =DropShadow.None
+                      Fill: =nfSuperficie
+                      BorderThickness: =0
+                      RadiusTopLeft: =16
+                      RadiusTopRight: =16
+                      RadiusBottomLeft: =16
+                      RadiusBottomRight: =16
+                      Visible: =nfAdmin
+                      FillPortions: =1
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - galAcessosCad:
+                        Control: Gallery@2.15.0
+                        Variant: Vertical
+                        Properties:
+                          Items: |-
+                            =With(
+                                {t: Sort(Filter(colAcessosTodos, IsBlank(Trim(txtBuscaCad.Text)) || Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower(Trim(txtBuscaCad.Text)), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") in Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower('Nome (field_2)'), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") || Trim(txtBuscaCad.Text) in Email || Trim(txtBuscaCad.Text) in Matricula), 'Nome (field_2)')},
+                                With(
+                                    {sz: If(CountRows(t) * 68 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 68, 0)))},
+                                    With(
+                                        {pg: Max(1, Min(If(varPagCad.K = txtBuscaCad.Text, Coalesce(varPagCad.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                        FirstN(LastN(t, CountRows(t) - (pg - 1) * sz), sz)
+                                    )
+                                )
+                            )
+                          TemplatePadding: =0
+                          ShowScrollbar: =false
+                          BorderThickness: =0
+                          Fill: =RGBA(0, 0, 0, 0)
+                          TabIndex: =0
+                          TemplateSize: =68
+                          AccessibleLabel: ="Acessos"
+                          X: =0
+                          Y: =-1
+                          Width: =Parent.Width
+                          Height: =Parent.Height + 1
+                        Children:
+                        - recSepCad:
+                            Control: Rectangle@2.3.0
+                            Properties:
+                              Fill: =nfLinha
+                              BorderThickness: =0
+                              TabIndex: =-1
+                              X: =62
+                              Y: =0
+                              Width: =Parent.TemplateWidth - 62
+                              Height: =1
+                        - conAvaCad:
+                            Control: GroupContainer@1.5.0
+                            Variant: ManualLayout
+                            Properties:
+                              DropShadow: =DropShadow.None
+                              Fill: =nfAzulClaro
+                              BorderThickness: =0
+                              RadiusTopLeft: =18
+                              RadiusTopRight: =18
+                              RadiusBottomLeft: =18
+                              RadiusBottomRight: =18
+                              X: =14
+                              Y: =16
+                              Width: =36
+                              Height: =36
+                            Children:
+                            - lblAvaCad:
+                                Control: Label@2.5.1
+                                Properties:
+                                  Text: '=With({p: Split(Trim(ThisItem.''Nome (field_2)''), " ")}, Upper(Left(First(p).Value, 1) & If(CountRows(p) > 1, Left(Last(p).Value, 1), "")))'
+                                  Font: =nfFonte
+                                  PaddingTop: =0
+                                  PaddingBottom: =0
+                                  PaddingLeft: =0
+                                  PaddingRight: =0
+                                  VerticalAlign: =VerticalAlign.Middle
+                                  TabIndex: =-1
+                                  Wrap: =false
+                                  Size: =10.5
+                                  FontWeight: =FontWeight.Semibold
+                                  Color: =nfAzul
+                                  X: =0
+                                  Y: =0
+                                  Width: =36
+                                  Height: =36
+                                  Align: =Align.Center
+                        - lblNomeCad:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =ThisItem.'Nome (field_2)' & If(Coalesce(ThisItem.Ativo, true), "", " · inativo")
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =12
+                              FontWeight: =FontWeight.Semibold
+                              Color: =If(Coalesce(ThisItem.Ativo, true), nfTexto, nfTextoSec)
+                              X: =62
+                              Y: =11
+                              Width: =Parent.TemplateWidth - 98
+                              Height: =22
+                        - lblPerfilCad:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =Switch(ThisItem.Perfil, "ADMIN", "Administrador", "LANCADOR", "Lançador", "Consulta") & " · " & If(ThisItem.CodLocal = "*", "todas as salas", Coalesce(Lower(Substitute(LookUp(nfLocais, Title = ThisItem.CodLocal).'Nome (field_2)', "Salas Fornos", "Salas")), ThisItem.CodLocal)) & If(nfCelular, "", " · " & ThisItem.Email)
+                              Font: =nfFonte
+                              PaddingTop: =0
+                              PaddingBottom: =0
+                              PaddingLeft: =0
+                              PaddingRight: =0
+                              VerticalAlign: =VerticalAlign.Middle
+                              TabIndex: =-1
+                              Wrap: =false
+                              Size: =10.5
+                              Color: =nfTextoSec
+                              X: =62
+                              Y: =34
+                              Width: =Parent.TemplateWidth - 98
+                              Height: =20
+                        - icoChevCad:
+                            Control: Classic/Icon@2.5.0
+                            Properties:
+                              Icon: =Icon.ChevronRight
+                              Color: =nfTextoTer
+                              Width: =18
+                              Height: =18
+                              TabIndex: =-1
+                              X: =Parent.TemplateWidth - 26
+                              Y: =25
+                        - btnLinhaCad:
+                            Control: Classic/Button@2.2.0
+                            Properties:
+                              Text: =""
+                              X: =6
+                              Y: =2
+                              Width: =Parent.TemplateWidth - 12
+                              Height: =Parent.TemplateHeight - 4
+                              OnSelect: |-
+                                =ClearCollect(colAlcance, {Id: "*", Texto: "Todas as salas"});
+                                Collect(colAlcance, ForAll(nfLocais As l, {Id: l.Title, Texto: Substitute(l.'Nome (field_2)', "Salas Fornos", "Salas")}));
+                                UpdateContext({locFolha: "ACESSO", locTeclado: false, locAcesso: ThisItem, locPerfil: ThisItem.Perfil, locLocalAcesso: ThisItem.CodLocal, locAtivo: Coalesce(ThisItem.Ativo, true), locUNome: ThisItem.'Nome (field_2)', locUEmail: ThisItem.Email, locUMat: ThisItem.Matricula});
+                                Reset(txtUBuscaCad);
+                                Reset(txtEmailCad);
+                                Reset(txtNomeCad);
+                                Reset(txtMatCad)
+                              Fill: =RGBA(0, 0, 0, 0)
+                              HoverFill: =RGBA(17, 22, 61, 0.04)
+                              PressedFill: =RGBA(17, 22, 61, 0.08)
+                              Color: =RGBA(0, 0, 0, 0)
+                              BorderThickness: =0
+                              BorderColor: =RGBA(0, 0, 0, 0)
+                              HoverBorderColor: =RGBA(0, 0, 0, 0)
+                              PressedBorderColor: =RGBA(0, 0, 0, 0)
+                              FocusedBorderThickness: =3
+                              FocusedBorderColor: =nfMarinho
+                              AutoDisableOnSelect: =false
+                              RadiusTopLeft: =12
+                              RadiusTopRight: =12
+                              RadiusBottomLeft: =12
+                              RadiusBottomRight: =12
+                              Tooltip: ="Editar acesso de " & ThisItem.'Nome (field_2)'
+                    - recPagCad:
+                        Control: Rectangle@2.3.0
+                        Properties:
+                          Fill: =nfLinha
+                          BorderThickness: =0
+                          TabIndex: =-1
+                          X: =0
+                          Y: =Parent.Height - 60
+                          Width: =Parent.Width
+                          Height: =1
+                          Visible: =CountRows(Sort(Filter(colAcessosTodos, IsBlank(Trim(txtBuscaCad.Text)) || Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower(Trim(txtBuscaCad.Text)), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") in Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower('Nome (field_2)'), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") || Trim(txtBuscaCad.Text) in Email || Trim(txtBuscaCad.Text) in Matricula), 'Nome (field_2)')) * 68 > Parent.Height
+                    - btnPagAntCad:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: ="‹ Anteriores"
+                          OnSelect: |-
+                            =With(
+                                {t: Sort(Filter(colAcessosTodos, IsBlank(Trim(txtBuscaCad.Text)) || Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower(Trim(txtBuscaCad.Text)), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") in Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower('Nome (field_2)'), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") || Trim(txtBuscaCad.Text) in Email || Trim(txtBuscaCad.Text) in Matricula), 'Nome (field_2)')},
+                                With(
+                                    {sz: If(CountRows(t) * 68 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 68, 0)))},
+                                    With(
+                                        {pg: Max(1, Min(If(varPagCad.K = txtBuscaCad.Text, Coalesce(varPagCad.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                        Set(varPagCad, {N: pg - 1, K: txtBuscaCad.Text})
+                                    )
+                                )
+                            )
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =FontWeight.Semibold
+                          Height: =44
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          DisabledFill: =nfDesab
+                          DisabledColor: =nfTextoTer
+                          DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                          AutoDisableOnSelect: =false
+                          HoverColor: =nfAzul
+                          PressedColor: =nfAzul
+                          PaddingTop: =0
+                          PaddingRight: =4
+                          PaddingBottom: =0
+                          PaddingLeft: =4
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          Fill: =nfAzulClaro
+                          Color: =nfAzul
+                          HoverFill: =nfAzulClaroHover
+                          PressedFill: =nfAzulClaroForte
+                          X: =8
+                          Y: =Parent.Height - 52
+                          Width: =If(Parent.Width < 420, 96, 120)
+                          DisplayMode: |-
+                            =If(With(
+                                {t: Sort(Filter(colAcessosTodos, IsBlank(Trim(txtBuscaCad.Text)) || Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower(Trim(txtBuscaCad.Text)), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") in Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower('Nome (field_2)'), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") || Trim(txtBuscaCad.Text) in Email || Trim(txtBuscaCad.Text) in Matricula), 'Nome (field_2)')},
+                                With(
+                                    {sz: If(CountRows(t) * 68 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 68, 0)))},
+                                    With(
+                                        {pg: Max(1, Min(If(varPagCad.K = txtBuscaCad.Text, Coalesce(varPagCad.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                        pg > 1
+                                    )
+                                )
+                            ), DisplayMode.Edit, DisplayMode.Disabled)
+                          Visible: =CountRows(Sort(Filter(colAcessosTodos, IsBlank(Trim(txtBuscaCad.Text)) || Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower(Trim(txtBuscaCad.Text)), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") in Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower('Nome (field_2)'), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") || Trim(txtBuscaCad.Text) in Email || Trim(txtBuscaCad.Text) in Matricula), 'Nome (field_2)')) * 68 > Parent.Height
+                    - lblPagCad:
+                        Control: Label@2.5.1
+                        Properties:
+                          Text: |-
+                            =With(
+                                {t: Sort(Filter(colAcessosTodos, IsBlank(Trim(txtBuscaCad.Text)) || Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower(Trim(txtBuscaCad.Text)), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") in Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower('Nome (field_2)'), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") || Trim(txtBuscaCad.Text) in Email || Trim(txtBuscaCad.Text) in Matricula), 'Nome (field_2)')},
+                                With(
+                                    {sz: If(CountRows(t) * 68 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 68, 0)))},
+                                    With(
+                                        {pg: Max(1, Min(If(varPagCad.K = txtBuscaCad.Text, Coalesce(varPagCad.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                        ((pg - 1) * sz + 1) & "–" & Min(CountRows(t), pg * sz) & " de " & CountRows(t)
+                                    )
+                                )
+                            )
+                          Font: =nfFonte
+                          PaddingTop: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          PaddingRight: =0
+                          VerticalAlign: =VerticalAlign.Middle
+                          TabIndex: =-1
+                          Wrap: =false
+                          Size: =10.5
+                          Color: =nfTexto
+                          X: =If(Parent.Width < 420, 106, 132)
+                          Y: =Parent.Height - 52
+                          Width: =Parent.Width - 2 * If(Parent.Width < 420, 106, 132)
+                          Height: =44
+                          Align: =Align.Center
+                          Visible: =CountRows(Sort(Filter(colAcessosTodos, IsBlank(Trim(txtBuscaCad.Text)) || Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower(Trim(txtBuscaCad.Text)), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") in Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower('Nome (field_2)'), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") || Trim(txtBuscaCad.Text) in Email || Trim(txtBuscaCad.Text) in Matricula), 'Nome (field_2)')) * 68 > Parent.Height
+                    - btnPagProCad:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: ="Próximas ›"
+                          OnSelect: |-
+                            =With(
+                                {t: Sort(Filter(colAcessosTodos, IsBlank(Trim(txtBuscaCad.Text)) || Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower(Trim(txtBuscaCad.Text)), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") in Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower('Nome (field_2)'), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") || Trim(txtBuscaCad.Text) in Email || Trim(txtBuscaCad.Text) in Matricula), 'Nome (field_2)')},
+                                With(
+                                    {sz: If(CountRows(t) * 68 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 68, 0)))},
+                                    With(
+                                        {pg: Max(1, Min(If(varPagCad.K = txtBuscaCad.Text, Coalesce(varPagCad.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                        Set(varPagCad, {N: pg + 1, K: txtBuscaCad.Text})
+                                    )
+                                )
+                            )
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =FontWeight.Semibold
+                          Height: =44
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          DisabledFill: =nfDesab
+                          DisabledColor: =nfTextoTer
+                          DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                          AutoDisableOnSelect: =false
+                          HoverColor: =nfAzul
+                          PressedColor: =nfAzul
+                          PaddingTop: =0
+                          PaddingRight: =4
+                          PaddingBottom: =0
+                          PaddingLeft: =4
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          Fill: =nfAzulClaro
+                          Color: =nfAzul
+                          HoverFill: =nfAzulClaroHover
+                          PressedFill: =nfAzulClaroForte
+                          X: =Parent.Width - Self.Width - 8
+                          Y: =Parent.Height - 52
+                          Width: =If(Parent.Width < 420, 96, 120)
+                          DisplayMode: |-
+                            =If(With(
+                                {t: Sort(Filter(colAcessosTodos, IsBlank(Trim(txtBuscaCad.Text)) || Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower(Trim(txtBuscaCad.Text)), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") in Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower('Nome (field_2)'), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") || Trim(txtBuscaCad.Text) in Email || Trim(txtBuscaCad.Text) in Matricula), 'Nome (field_2)')},
+                                With(
+                                    {sz: If(CountRows(t) * 68 <= Parent.Height, Max(1, CountRows(t)), Max(1, RoundDown((Parent.Height - 60) / 68, 0)))},
+                                    With(
+                                        {pg: Max(1, Min(If(varPagCad.K = txtBuscaCad.Text, Coalesce(varPagCad.N, 1), 1), RoundUp(CountRows(t) / sz, 0)))},
+                                        pg * sz < CountRows(t)
+                                    )
+                                )
+                            ), DisplayMode.Edit, DisplayMode.Disabled)
+                          Visible: =CountRows(Sort(Filter(colAcessosTodos, IsBlank(Trim(txtBuscaCad.Text)) || Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower(Trim(txtBuscaCad.Text)), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") in Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower('Nome (field_2)'), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") || Trim(txtBuscaCad.Text) in Email || Trim(txtBuscaCad.Text) in Matricula), 'Nome (field_2)')) * 68 > Parent.Height
+                    - lblVazioCad:
+                        Control: Label@2.5.1
+                        Properties:
+                          Text: ="Não encontrei essa pessoa. Confira o nome digitado."
+                          Font: =nfFonte
+                          PaddingTop: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          PaddingRight: =0
+                          VerticalAlign: =VerticalAlign.Middle
+                          TabIndex: =-1
+                          Wrap: =false
+                          Size: =11.25
+                          Color: =nfTextoSec
+                          X: =0
+                          Y: =0
+                          Width: =Parent.Width
+                          Height: =Parent.Height
+                          Align: =Align.Center
+                          Visible: =IsEmpty(Sort(Filter(colAcessosTodos, IsBlank(Trim(txtBuscaCad.Text)) || Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower(Trim(txtBuscaCad.Text)), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") in Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Substitute(Lower('Nome (field_2)'), "á", "a"), "à", "a"), "â", "a"), "ã", "a"), "é", "e"), "ê", "e"), "í", "i"), "ó", "o"), "ô", "o"), "õ", "o"), "ú", "u"), "ç", "c") || Trim(txtBuscaCad.Text) in Email || Trim(txtBuscaCad.Text) in Matricula), 'Nome (field_2)'))
+            - recAbasLinhaCad:
+                Control: Rectangle@2.3.0
+                Properties:
+                  Fill: =nfLinha
+                  BorderThickness: =0
+                  TabIndex: =-1
+                  Height: =1
+                  Visible: =nfCelular
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+            - galAbasCad:
+                Control: Gallery@2.15.0
+                Variant: Horizontal
+                Properties:
+                  Items: =nfMenu
+                  TemplatePadding: =0
+                  ShowScrollbar: =false
+                  BorderThickness: =0
+                  Fill: =nfSuperficie
+                  TabIndex: =0
+                  TemplateSize: =Self.Width / Max(1, CountRows(nfMenu))
+                  AccessibleLabel: ="Menu"
+                  Visible: =nfCelular
+                  Height: =64
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - icoAbaCad:
+                    Control: Classic/Icon@2.5.0
+                    Properties:
+                      Icon: =ThisItem.Icone
+                      Color: =If(ThisItem.Tela = scrCadastros, nfAzul, nfTextoSec)
+                      Width: =24
+                      Height: =24
+                      TabIndex: =-1
+                      X: =(Parent.TemplateWidth - 24) / 2
+                      Y: =9
+                - lblAbaCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: =ThisItem.Texto
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =9
+                      FontWeight: =If(ThisItem.Tela = scrCadastros, FontWeight.Semibold, FontWeight.Normal)
+                      Color: =If(ThisItem.Tela = scrCadastros, nfAzul, nfTextoSec)
+                      X: =0
+                      Y: =36
+                      Width: =Parent.TemplateWidth
+                      Height: =18
+                      Align: =Align.Center
+                - btnAbaCad:
+                    Control: Classic/Button@2.2.0
+                    Properties:
+                      Text: =""
+                      X: =0
+                      Y: =0
+                      Width: =Parent.TemplateWidth
+                      Height: =Parent.TemplateHeight
+                      OnSelect: |-
+                        =Set(varMurDetalhe, false);
+                        Set(varInspTrecho, "");
+                        Set(varIniVista, "TUDO");
+                        Navigate(ThisItem.Tela, ScreenTransition.None)
+                      Fill: =RGBA(0, 0, 0, 0)
+                      HoverFill: =RGBA(17, 22, 61, 0.04)
+                      PressedFill: =RGBA(17, 22, 61, 0.08)
+                      Color: =RGBA(0, 0, 0, 0)
+                      BorderThickness: =0
+                      BorderColor: =RGBA(0, 0, 0, 0)
+                      HoverBorderColor: =RGBA(0, 0, 0, 0)
+                      PressedBorderColor: =RGBA(0, 0, 0, 0)
+                      FocusedBorderThickness: =3
+                      FocusedBorderColor: =nfMarinho
+                      AutoDisableOnSelect: =false
+                      RadiusTopLeft: =0
+                      RadiusTopRight: =0
+                      RadiusBottomLeft: =0
+                      RadiusBottomRight: =0
+                      Tooltip: =ThisItem.Texto
+    - recVeuCad:
+        Control: Rectangle@2.3.0
+        Properties:
+          Fill: =nfVeu
+          BorderThickness: =0
+          TabIndex: =-1
+          X: =0
+          Y: =0
+          Width: =Parent.Width
+          Height: =Parent.Height
+          Visible: =!IsBlank(locFolha)
+          OnSelect: '=If(!varGravando, UpdateContext({locFolha: "", locTeclado: false}))'
+          HoverFill: =nfVeu
+          PressedFill: =nfVeu
+    - conFolhaAcessoCad:
+        Control: GroupContainer@1.5.0
+        Variant: AutoLayout
+        Properties:
+          LayoutDirection: =LayoutDirection.Vertical
+          DropShadow: =DropShadow.None
+          Fill: =nfSuperficie
+          BorderThickness: =0
+          RadiusTopLeft: =24
+          RadiusTopRight: =24
+          RadiusBottomLeft: =If(nfCelular, 0, 24)
+          RadiusBottomRight: =If(nfCelular, 0, 24)
+          LayoutGap: =16
+          X: =If(nfCelular, 0, (Parent.Width - Self.Width) / 2)
+          Y: =If(nfCelular && locTeclado, 36, nfCelular, Parent.Height - Self.Height, (Parent.Height - Self.Height) / 2)
+          Width: =If(nfCelular, Parent.Width, Min(600, Parent.Width - 48))
+          Height: =Min(If(nfCelular, 10 + 5 + 16, 22) + 50 + 16 + (Max(0, If(IsBlank(locAcesso), (20 + 6 + 48 + If(Len(Trim(txtUBuscaCad.Text)) >= 3, 6 + If(IsEmpty(galUSugCad.AllItems), 20, CountRows(galUSugCad.AllItems) * 56), 0)) + 14, 0) + If(!(!IsBlank(locAcesso) || locMao || !IsBlank(locUEmail)), (44) + 14, 0) + If((!IsBlank(locAcesso) || locMao || !IsBlank(locUEmail)), (74) + 14, 0) + If((!IsBlank(locAcesso) || locMao || !IsBlank(locUEmail)), (74) + 14, 0) + If((!IsBlank(locAcesso) || locMao || !IsBlank(locUEmail)), (74) + 14, 0) + (20 + 6 + 44 + 6 + 36) + 14 + If(locPerfil <> "CONSULTA", (70) + 14, 0) + If(!IsBlank(locAcesso), (70) + 14, 0) + If(!IsBlank(lblErroCad.Text), (40) + 14, 0) - 14)) + 16 + (50) + If(nfCelular, 24, 22), Parent.Height - If(nfCelular, 36, 48))
+          Visible: =locFolha = "ACESSO"
+          PaddingTop: =If(nfCelular, 10, 22)
+          PaddingBottom: =If(nfCelular, 24, 22)
+          PaddingLeft: =If(nfCelular, 20, 24)
+          PaddingRight: =If(nfCelular, 20, 24)
+        Children:
+        - conAlcaAcessoCad:
+            Control: GroupContainer@1.5.0
+            Variant: ManualLayout
+            Properties:
+              DropShadow: =DropShadow.None
+              Fill: =nfAlca
+              BorderThickness: =0
+              RadiusTopLeft: =3
+              RadiusTopRight: =3
+              RadiusBottomLeft: =3
+              RadiusBottomRight: =3
+              Width: =36
+              Height: =5
+              Visible: =nfCelular
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Center
+        - conCabAcessoCad:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Horizontal
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =12
+              Height: =50
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - conTitAcessoCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =2
+                  FillPortions: =1
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - lblTitAcessoCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: =If(IsBlank(locAcesso), "Novo acesso", "Editar acesso")
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =15
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =28
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - lblSubAcessoCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: =If(IsBlank(locAcesso), "Fora da lista entra como consulta", locAcesso.Email)
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      Color: =nfTextoSec
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+            - conFechaAcessoCad:
+                Control: GroupContainer@1.5.0
+                Variant: ManualLayout
+                Properties:
+                  DropShadow: =DropShadow.None
+                  Fill: =nfCampo
+                  BorderThickness: =0
+                  RadiusTopLeft: =22
+                  RadiusTopRight: =22
+                  RadiusBottomLeft: =22
+                  RadiusBottomRight: =22
+                  Width: =44
+                  Height: =44
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Start
+                Children:
+                - icoAcessoCadFechar:
+                    Control: Classic/Icon@2.5.0
+                    Properties:
+                      Icon: =Icon.Cancel
+                      Color: =nfTextoSec
+                      Fill: =RGBA(0, 0, 0, 0)
+                      HoverFill: =RGBA(0, 0, 0, 0)
+                      PressedFill: =RGBA(0, 0, 0, 0)
+                      HoverColor: =nfTexto
+                      PressedColor: =nfTexto
+                      X: =0
+                      Y: =0
+                      Width: =44
+                      Height: =44
+                      PaddingTop: =15
+                      PaddingRight: =15
+                      PaddingBottom: =15
+                      PaddingLeft: =15
+                      OnSelect: '=If(!varGravando, UpdateContext({locFolha: "", locTeclado: false}))'
+                      TabIndex: =0
+                      AccessibleLabel: ="Fechar"
+                      Tooltip: ="Fechar"
+                      FocusedBorderThickness: =3
+                      FocusedBorderColor: =nfMarinho
+        - conCorpoAcessoCad:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =14
+              LayoutOverflowY: =LayoutOverflow.Scroll
+              FillPortions: =1
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - conUBuscaCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =6
+                  Height: =20 + 6 + 48 + If(Len(Trim(txtUBuscaCad.Text)) >= 3, 6 + If(IsEmpty(galUSugCad.AllItems), 20, CountRows(galUSugCad.AllItems) * 56), 0)
+                  Visible: =IsBlank(locAcesso)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - lblUBuscaRotCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Quem vai usar o app? (obrigatório)"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - txtUBuscaCad:
+                    Control: Classic/TextInput@2.3.2
+                    Properties:
+                      HintText: =If(nfCelular, "Nome, e-mail ou matrícula", "Digite o começo do nome, do e-mail ou a matrícula")
+                      Default: =""
+                      Font: =nfFonte
+                      Size: =12
+                      Color: =nfTexto
+                      Height: =48
+                      Fill: =nfCampo
+                      HoverFill: =nfCampoHover
+                      BorderThickness: =0
+                      BorderColor: =RGBA(0, 0, 0, 0)
+                      HoverBorderColor: =RGBA(0, 0, 0, 0)
+                      FocusedBorderColor: =nfAzul
+                      FocusedBorderThickness: =2
+                      PaddingLeft: =14
+                      PaddingRight: =14
+                      DisabledFill: =nfFundo
+                      DisabledColor: =nfTextoSec
+                      DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      OnSelect: '=UpdateContext({locTeclado: true})'
+                      AccessibleLabel: ="Buscar na base de funcionários"
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                      DelayOutput: =true
+                - lblUSugVazioCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Não encontrei. Confira o nome ou preencha na mão."
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      Color: =nfAmbarTexto
+                      Height: =20
+                      Visible: =Len(Trim(txtUBuscaCad.Text)) >= 3 && IsEmpty(galUSugCad.AllItems)
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - galUSugCad:
+                    Control: Gallery@2.15.0
+                    Variant: Vertical
+                    Properties:
+                      Items: =If(Len(Trim(txtUBuscaCad.Text)) >= 3, FirstN(Filter(BaseFuncionarios, StartsWith(denominacao_do_funcionario, Trim(txtUBuscaCad.Text)) || StartsWith(email_do_funcionario, Lower(Trim(txtUBuscaCad.Text))) || StartsWith(matricula_do_funcionario, Trim(txtUBuscaCad.Text))), 5), FirstN(BaseFuncionarios, 0))
+                      TemplatePadding: =0
+                      ShowScrollbar: =false
+                      BorderThickness: =0
+                      Fill: =nfFundo
+                      TabIndex: =0
+                      TemplateSize: =56
+                      AccessibleLabel: ="Sugestões"
+                      Height: =CountRows(Self.AllItems) * 56
+                      Visible: =Len(Trim(txtUBuscaCad.Text)) >= 3 && !IsEmpty(Self.AllItems)
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - lblUSug1Cad:
+                        Control: Label@2.5.1
+                        Properties:
+                          Text: =Proper(ThisItem.denominacao_do_funcionario)
+                          Font: =nfFonte
+                          PaddingTop: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          PaddingRight: =0
+                          VerticalAlign: =VerticalAlign.Middle
+                          TabIndex: =-1
+                          Wrap: =false
+                          Size: =10.5
+                          FontWeight: =FontWeight.Semibold
+                          Color: =nfTexto
+                          X: =12
+                          Y: =6
+                          Width: =Parent.TemplateWidth - 24
+                          Height: =22
+                    - lblUSug2Cad:
+                        Control: Label@2.5.1
+                        Properties:
+                          Text: =Lower(ThisItem.email_do_funcionario) & "  ·  " & ThisItem.matricula_do_funcionario & If(nfCelular || IsBlank(ThisItem.denominacao_do_cargo), "", "  ·  " & Proper(ThisItem.denominacao_do_cargo))
+                          Font: =nfFonte
+                          PaddingTop: =0
+                          PaddingBottom: =0
+                          PaddingLeft: =0
+                          PaddingRight: =0
+                          VerticalAlign: =VerticalAlign.Middle
+                          TabIndex: =-1
+                          Wrap: =false
+                          Size: =10.5
+                          Color: =nfTextoSec
+                          X: =12
+                          Y: =28
+                          Width: =Parent.TemplateWidth - 24
+                          Height: =20
+                    - recUSugCad:
+                        Control: Rectangle@2.3.0
+                        Properties:
+                          Fill: =nfLinha
+                          BorderThickness: =0
+                          TabIndex: =-1
+                          X: =0
+                          Y: =55
+                          Width: =Parent.TemplateWidth
+                          Height: =1
+                    - btnUSugCad:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: =""
+                          X: =0
+                          Y: =0
+                          Width: =Parent.TemplateWidth
+                          Height: =56
+                          OnSelect: |-
+                            =UpdateContext({locUNome: Proper(ThisItem.denominacao_do_funcionario), locUEmail: Lower(ThisItem.email_do_funcionario), locUMat: ThisItem.matricula_do_funcionario});
+                            Reset(txtNomeCad);
+                            Reset(txtEmailCad);
+                            Reset(txtMatCad);
+                            Reset(txtUBuscaCad)
+                          Fill: =RGBA(0, 0, 0, 0)
+                          HoverFill: =RGBA(17, 22, 61, 0.04)
+                          PressedFill: =RGBA(17, 22, 61, 0.08)
+                          Color: =RGBA(0, 0, 0, 0)
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          AutoDisableOnSelect: =false
+                          RadiusTopLeft: =0
+                          RadiusTopRight: =0
+                          RadiusBottomLeft: =0
+                          RadiusBottomRight: =0
+                          Tooltip: ="Escolher " & ThisItem.denominacao_do_funcionario
+            - btnMaoCad:
+                Control: Classic/Button@2.2.0
+                Properties:
+                  Text: ="Não achei a pessoa, preencher na mão"
+                  OnSelect: '=UpdateContext({locMao: true})'
+                  Font: =nfFonte
+                  Size: =10.5
+                  FontWeight: =FontWeight.Semibold
+                  Height: =44
+                  BorderThickness: =0
+                  BorderColor: =RGBA(0, 0, 0, 0)
+                  HoverBorderColor: =RGBA(0, 0, 0, 0)
+                  PressedBorderColor: =RGBA(0, 0, 0, 0)
+                  FocusedBorderThickness: =3
+                  FocusedBorderColor: =nfMarinho
+                  DisabledFill: =nfDesab
+                  DisabledColor: =nfTextoTer
+                  DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                  AutoDisableOnSelect: =true
+                  HoverColor: =nfAzul
+                  PressedColor: =nfAzul
+                  PaddingTop: =0
+                  PaddingRight: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =0
+                  RadiusTopLeft: =12
+                  RadiusTopRight: =12
+                  RadiusBottomLeft: =12
+                  RadiusBottomRight: =12
+                  Fill: =RGBA(0, 0, 0, 0)
+                  Color: =nfAzul
+                  HoverFill: =nfAzulClaro
+                  PressedFill: =nfAzulClaroForte
+                  Align: =Align.Left
+                  Visible: =!(!IsBlank(locAcesso) || locMao || !IsBlank(locUEmail))
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+            - conCampoEmailCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =6
+                  Height: =20 + 6 + 48
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                  Visible: =(!IsBlank(locAcesso) || locMao || !IsBlank(locUEmail))
+                Children:
+                - lblCampoEmailCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="E-mail do login (obrigatório). Não precisa digitar @empresa.com"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - txtEmailCad:
+                    Control: Classic/TextInput@2.3.2
+                    Properties:
+                      HintText: ="nome.sobrenome@empresa.com"
+                      Default: =locUEmail
+                      Font: =nfFonte
+                      Size: =12
+                      Color: =nfTexto
+                      Height: =48
+                      Fill: =nfCampo
+                      HoverFill: =nfCampoHover
+                      BorderThickness: =0
+                      BorderColor: =RGBA(0, 0, 0, 0)
+                      HoverBorderColor: =RGBA(0, 0, 0, 0)
+                      FocusedBorderColor: =nfAzul
+                      FocusedBorderThickness: =2
+                      PaddingLeft: =14
+                      PaddingRight: =14
+                      DisabledFill: =nfFundo
+                      DisabledColor: =nfTextoSec
+                      DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      OnSelect: '=UpdateContext({locTeclado: true})'
+                      AccessibleLabel: ="E-mail"
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                      DisplayMode: =If(IsBlank(locAcesso), DisplayMode.Edit, DisplayMode.View)
+                      OnChange: |-
+                        =With(
+                            {m: With({e: Lower(Trim(txtEmailCad.Text))}, If(IsBlank(e) || "@" in e, e, e & "@empresa.com"))},
+                            With(
+                                {f: LookUp(BaseFuncionarios, email_do_funcionario = m)},
+                                If(
+                                    !IsBlank(m) && !IsBlank(f),
+                                    UpdateContext({locUNome: Proper(f.denominacao_do_funcionario), locUEmail: Lower(f.email_do_funcionario), locUMat: f.matricula_do_funcionario});
+                                    Reset(txtNomeCad);
+                                    Reset(txtEmailCad);
+                                    Reset(txtMatCad),
+                                    UpdateContext({locUEmail: m});
+                                    Reset(txtEmailCad)
+                                )
+                            )
+                        )
+            - conCampoNomeCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =6
+                  Height: =20 + 6 + 48
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                  Visible: =(!IsBlank(locAcesso) || locMao || !IsBlank(locUEmail))
+                Children:
+                - lblCampoNomeCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Nome (obrigatório)"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - txtNomeCad:
+                    Control: Classic/TextInput@2.3.2
+                    Properties:
+                      HintText: '="Ex.: Maria da Silva"'
+                      Default: =locUNome
+                      Font: =nfFonte
+                      Size: =12
+                      Color: =nfTexto
+                      Height: =48
+                      Fill: =nfCampo
+                      HoverFill: =nfCampoHover
+                      BorderThickness: =0
+                      BorderColor: =RGBA(0, 0, 0, 0)
+                      HoverBorderColor: =RGBA(0, 0, 0, 0)
+                      FocusedBorderColor: =nfAzul
+                      FocusedBorderThickness: =2
+                      PaddingLeft: =14
+                      PaddingRight: =14
+                      DisabledFill: =nfFundo
+                      DisabledColor: =nfTextoSec
+                      DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      OnSelect: '=UpdateContext({locTeclado: true})'
+                      AccessibleLabel: ="Nome"
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+            - conCampoMatCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =6
+                  Height: =20 + 6 + 48
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                  Visible: =(!IsBlank(locAcesso) || locMao || !IsBlank(locUEmail))
+                Children:
+                - lblCampoMatCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Matrícula (opcional)"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - txtMatCad:
+                    Control: Classic/TextInput@2.3.2
+                    Properties:
+                      HintText: ="Só números"
+                      Default: =locUMat
+                      Font: =nfFonte
+                      Size: =12
+                      Color: =nfTexto
+                      Height: =48
+                      Fill: =nfCampo
+                      HoverFill: =nfCampoHover
+                      BorderThickness: =0
+                      BorderColor: =RGBA(0, 0, 0, 0)
+                      HoverBorderColor: =RGBA(0, 0, 0, 0)
+                      FocusedBorderColor: =nfAzul
+                      FocusedBorderThickness: =2
+                      PaddingLeft: =14
+                      PaddingRight: =14
+                      DisabledFill: =nfFundo
+                      DisabledColor: =nfTextoSec
+                      DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      OnSelect: '=UpdateContext({locTeclado: true})'
+                      AccessibleLabel: ="Matrícula"
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                      VirtualKeyboardMode: =VirtualKeyboardMode.Numeric
+            - conCampoPerfilCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =6
+                  Height: =20 + 6 + 44 + 6 + 36
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - lblCampoPerfilCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="O que essa pessoa pode fazer? (obrigatório)"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - conPerfilSegCad:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Horizontal
+                      DropShadow: =DropShadow.None
+                      Fill: =nfSegmento
+                      BorderThickness: =0
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      LayoutGap: =2
+                      Height: =44
+                      LayoutAlignItems: =LayoutAlignItems.Center
+                      PaddingTop: =0
+                      PaddingRight: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - btnPerfilSegCadAdm:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: ="Administrador"
+                          OnSelect: '=UpdateContext({locPerfil: "ADMIN"})'
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =If(locPerfil = "ADMIN", FontWeight.Semibold, FontWeight.Normal)
+                          Fill: =If(locPerfil = "ADMIN", nfAzul, RGBA(0, 0, 0, 0))
+                          Color: =If(locPerfil = "ADMIN", Color.White, nfTexto)
+                          HoverFill: =If(locPerfil = "ADMIN", nfAzulEscuro, RGBA(255, 255, 255, 0.55))
+                          HoverColor: =If(locPerfil = "ADMIN", Color.White, nfTexto)
+                          PressedFill: =nfSuperficie
+                          PressedColor: =nfTexto
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          AutoDisableOnSelect: =false
+                          FillPortions: =1
+                          Height: =44
+                          AlignInContainer: =AlignInContainer.Center
+                          PaddingTop: =0
+                          PaddingRight: =4
+                          PaddingBottom: =0
+                          PaddingLeft: =4
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                    - btnPerfilSegCadLan:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: ="Lançador"
+                          OnSelect: '=UpdateContext({locPerfil: "LANCADOR"})'
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =If(locPerfil = "LANCADOR", FontWeight.Semibold, FontWeight.Normal)
+                          Fill: =If(locPerfil = "LANCADOR", nfAzul, RGBA(0, 0, 0, 0))
+                          Color: =If(locPerfil = "LANCADOR", Color.White, nfTexto)
+                          HoverFill: =If(locPerfil = "LANCADOR", nfAzulEscuro, RGBA(255, 255, 255, 0.55))
+                          HoverColor: =If(locPerfil = "LANCADOR", Color.White, nfTexto)
+                          PressedFill: =nfSuperficie
+                          PressedColor: =nfTexto
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          AutoDisableOnSelect: =false
+                          FillPortions: =1
+                          Height: =44
+                          AlignInContainer: =AlignInContainer.Center
+                          PaddingTop: =0
+                          PaddingRight: =4
+                          PaddingBottom: =0
+                          PaddingLeft: =4
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                    - btnPerfilSegCadCon:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: ="Consulta"
+                          OnSelect: '=UpdateContext({locPerfil: "CONSULTA"})'
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =If(locPerfil = "CONSULTA", FontWeight.Semibold, FontWeight.Normal)
+                          Fill: =If(locPerfil = "CONSULTA", nfAzul, RGBA(0, 0, 0, 0))
+                          Color: =If(locPerfil = "CONSULTA", Color.White, nfTexto)
+                          HoverFill: =If(locPerfil = "CONSULTA", nfAzulEscuro, RGBA(255, 255, 255, 0.55))
+                          HoverColor: =If(locPerfil = "CONSULTA", Color.White, nfTexto)
+                          PressedFill: =nfSuperficie
+                          PressedColor: =nfTexto
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          AutoDisableOnSelect: =false
+                          FillPortions: =1
+                          Height: =44
+                          AlignInContainer: =AlignInContainer.Center
+                          PaddingTop: =0
+                          PaddingRight: =4
+                          PaddingBottom: =0
+                          PaddingLeft: =4
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                - lblAjPerfilCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: '=Switch(locPerfil, "ADMIN", "Faz tudo, dá acesso às pessoas e desfaz qualquer lançamento.", "LANCADOR", "Lança as muretas e conclui a semana. Desfaz os próprios lançamentos em até " & varHorasEstorno & " h.", "Só olha: vê o mapa, as muretas e o histórico.")'
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Top
+                      TabIndex: =-1
+                      Wrap: =true
+                      Size: =10.5
+                      Color: =nfTextoSec
+                      Height: =36
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+            - conCampoLocalCampoCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =6
+                  Height: =20 + 6 + 44
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                  Visible: =locPerfil <> "CONSULTA"
+                Children:
+                - lblCampoLocalCampoCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Em quais salas ela lança? (obrigatório)"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - galLocalAcessoCad:
+                    Control: Gallery@2.15.0
+                    Variant: Horizontal
+                    Properties:
+                      Items: =colAlcance
+                      TemplatePadding: =0
+                      ShowScrollbar: =false
+                      BorderThickness: =0
+                      Fill: =RGBA(0, 0, 0, 0)
+                      TabIndex: =0
+                      TemplateSize: =RoundDown(Self.Width / Max(1, CountRows(colAlcance)), 0)
+                      AccessibleLabel: ="Salas"
+                      Height: =44
+                      DisplayMode: =If(IsBlank(locAcesso), DisplayMode.Edit, DisplayMode.Disabled)
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - btnLocalAcessoCad:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: =ThisItem.Texto
+                          OnSelect: '=UpdateContext({locLocalAcesso: ThisItem.Id})'
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =If(locLocalAcesso = ThisItem.Id, FontWeight.Semibold, FontWeight.Normal)
+                          Fill: =If(locLocalAcesso = ThisItem.Id, nfAzul, nfCampo)
+                          Color: =If(locLocalAcesso = ThisItem.Id, Color.White, nfTexto)
+                          HoverFill: =If(locLocalAcesso = ThisItem.Id, nfAzulEscuro, nfAzulClaro)
+                          HoverColor: =If(locLocalAcesso = ThisItem.Id, Color.White, nfTexto)
+                          PressedFill: =nfMarinho
+                          PressedColor: =Color.White
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          AutoDisableOnSelect: =false
+                          X: =0
+                          Y: =0
+                          Width: =Parent.TemplateWidth - 8
+                          Height: =44
+                          PaddingTop: =0
+                          PaddingRight: =6
+                          PaddingBottom: =0
+                          PaddingLeft: =6
+                          RadiusTopLeft: =22
+                          RadiusTopRight: =22
+                          RadiusBottomLeft: =22
+                          RadiusBottomRight: =22
+                          DisabledFill: =nfCampo
+                          DisabledColor: =nfTextoTer
+                          DisabledBorderColor: =RGBA(0, 0, 0, 0)
+            - conCampoAtivoCampoCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =6
+                  Height: =20 + 6 + 44
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                  Visible: =!IsBlank(locAcesso)
+                Children:
+                - lblCampoAtivoCampoCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Situação do acesso"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - conAtivoCad:
+                    Control: GroupContainer@1.5.0
+                    Variant: AutoLayout
+                    Properties:
+                      LayoutDirection: =LayoutDirection.Horizontal
+                      DropShadow: =DropShadow.None
+                      Fill: =nfSegmento
+                      BorderThickness: =0
+                      RadiusTopLeft: =12
+                      RadiusTopRight: =12
+                      RadiusBottomLeft: =12
+                      RadiusBottomRight: =12
+                      LayoutGap: =2
+                      Height: =44
+                      LayoutAlignItems: =LayoutAlignItems.Center
+                      PaddingTop: =0
+                      PaddingRight: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                    Children:
+                    - btnAtivoCadSim:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: ="Ativo"
+                          OnSelect: '=UpdateContext({locAtivo: true})'
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =If(locAtivo, FontWeight.Semibold, FontWeight.Normal)
+                          Fill: =If(locAtivo, nfAzul, RGBA(0, 0, 0, 0))
+                          Color: =If(locAtivo, Color.White, nfTexto)
+                          HoverFill: =If(locAtivo, nfAzulEscuro, RGBA(255, 255, 255, 0.55))
+                          HoverColor: =If(locAtivo, Color.White, nfTexto)
+                          PressedFill: =nfSuperficie
+                          PressedColor: =nfTexto
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          AutoDisableOnSelect: =false
+                          FillPortions: =1
+                          Height: =44
+                          AlignInContainer: =AlignInContainer.Center
+                          PaddingTop: =0
+                          PaddingRight: =4
+                          PaddingBottom: =0
+                          PaddingLeft: =4
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+                    - btnAtivoCadNao:
+                        Control: Classic/Button@2.2.0
+                        Properties:
+                          Text: ="Inativo"
+                          OnSelect: '=UpdateContext({locAtivo: false})'
+                          Font: =nfFonte
+                          Size: =10.5
+                          FontWeight: =If(!locAtivo, FontWeight.Semibold, FontWeight.Normal)
+                          Fill: =If(!locAtivo, nfAzul, RGBA(0, 0, 0, 0))
+                          Color: =If(!locAtivo, Color.White, nfTexto)
+                          HoverFill: =If(!locAtivo, nfAzulEscuro, RGBA(255, 255, 255, 0.55))
+                          HoverColor: =If(!locAtivo, Color.White, nfTexto)
+                          PressedFill: =nfSuperficie
+                          PressedColor: =nfTexto
+                          BorderThickness: =0
+                          BorderColor: =RGBA(0, 0, 0, 0)
+                          HoverBorderColor: =RGBA(0, 0, 0, 0)
+                          PressedBorderColor: =RGBA(0, 0, 0, 0)
+                          FocusedBorderThickness: =3
+                          FocusedBorderColor: =nfMarinho
+                          AutoDisableOnSelect: =false
+                          FillPortions: =1
+                          Height: =44
+                          AlignInContainer: =AlignInContainer.Center
+                          PaddingTop: =0
+                          PaddingRight: =4
+                          PaddingBottom: =0
+                          PaddingLeft: =4
+                          RadiusTopLeft: =12
+                          RadiusTopRight: =12
+                          RadiusBottomLeft: =12
+                          RadiusBottomRight: =12
+                          LayoutMinWidth: =0
+                          LayoutMinHeight: =0
+            - lblErroCad:
+                Control: Label@2.5.1
+                Properties:
+                  Text: |-
+                    =With(
+                        {email: Lower(Trim(txtEmailCad.Text))},
+                        If(
+                            IsBlank(locAcesso) && !locMao && IsBlank(locUEmail), "Busque a pessoa para continuar.",
+                            IsBlank(email) || !("@" in email), "Digite o e-mail da pessoa. Ex.: nome.sobrenome",
+                            IsBlank(Trim(txtNomeCad.Text)), "Informa o nome.",
+                            IsBlank(locPerfil), "Escolha o perfil.",
+                            IsBlank(locLocalAcesso), "Escolha as salas.",
+                            email = nfEmail && !IsBlank(locAcesso) && locAcesso.Perfil = "ADMIN" && (locPerfil <> "ADMIN" || !locAtivo), "Você não pode tirar o seu próprio acesso de administrador. Peça a outro admin.",
+                            ""
+                        )
+                    )
+                  Font: =nfFonte
+                  PaddingTop: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =0
+                  PaddingRight: =0
+                  VerticalAlign: =VerticalAlign.Middle
+                  TabIndex: =-1
+                  Wrap: =true
+                  Size: =10.5
+                  Color: =nfVermelhoTexto
+                  Height: =40
+                  Visible: =!IsBlank(lblErroCad.Text)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+        - conRodAcessoCad:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =10
+              Height: =50
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - btnSalvarCad:
+                Control: Classic/Button@2.2.0
+                Properties:
+                  Text: =If(varGravando, "Gravando…", "Salvar acesso")
+                  OnSelect: |-
+                    =Set(varGravando, true);
+                    Set(varRevisao, varRevisao + 1);
+                    ClearCollect(colAcessosTodos, lstAcessos);
+                    UpdateIf(colAcessosTodos, true, {Perfil: Switch(Upper(Trim(Perfil)), "ADMINISTRADOR", "ADMIN", "LANÇADOR", "LANCADOR", "LANCADORA", "LANCADOR", "LANÇADORA", "LANCADOR", Upper(Trim(Perfil)))});
+                    With(
+                        {email: Lower(Trim(txtEmailCad.Text)), loc: locLocalAcesso},
+                        With(
+                            {existente: LookUp(colAcessosTodos, Title = email & "|" & loc)},
+                            If(
+                                !nfAdmin,
+                                Notify("Só o administrador mexe nos acessos.", NotificationType.Error),
+                                IsBlank(locAcesso) && !IsBlank(existente) && Coalesce(existente.Ativo, true),
+                                Notify("Essa pessoa já tem acesso assim (" & existente.Perfil & "). Edita a linha dela na lista.", NotificationType.Warning),
+                                !IsBlank(locAcesso) && locAcesso.Perfil = "ADMIN" && (locPerfil <> "ADMIN" || !locAtivo) && CountRows(Filter(colAcessosTodos, Perfil = "ADMIN" && Coalesce(Ativo, true))) <= 1,
+                                Notify("Esse é o único administrador ativo. Cadastra outro antes.", NotificationType.Warning),
+                                UpdateContext({locIdAcesso: If(IsBlank(locAcesso), existente.ID, locAcesso.ID)});
+                                Patch(
+                                    lstAcessos,
+                                    If(IsBlank(locIdAcesso), Defaults(lstAcessos), LookUp(lstAcessos, ID = locIdAcesso)),
+                                    {
+                                        Title: email & "|" & loc,
+                                        Email: email,
+                                        'Nome (field_2)': Trim(txtNomeCad.Text),
+                                        Matricula: Coalesce(Trim(txtMatCad.Text), "-"),
+                                        Perfil: locPerfil,
+                                        CodLocal: loc,
+                                        Ativo: If(IsBlank(locAcesso), true, locAtivo)
+                                    }
+                                );
+                                If(
+                                    IsEmpty(Errors(lstAcessos)),
+                                    Notify("Acesso salvo" & If(email = nfEmail, ". Em alguns segundos vale para você.", ". Vale para a pessoa em alguns segundos."), NotificationType.Success);
+                                    ClearCollect(colAcessosTodos, lstAcessos);
+                                    UpdateIf(colAcessosTodos, true, {Perfil: Switch(Upper(Trim(Perfil)), "ADMINISTRADOR", "ADMIN", "LANÇADOR", "LANCADOR", "LANCADORA", "LANCADOR", "LANÇADORA", "LANCADOR", Upper(Trim(Perfil)))});
+                                    UpdateContext({locFolha: "", locTeclado: false}),
+                                    Notify("Não consegui salvar. Confira a conexão e tente de novo." & If(nfAdmin, " (" & First(Errors(lstAcessos)).Message & ")", ""), NotificationType.Error)
+                                )
+                            )
+                        )
+                    );
+                    Set(varGravando, false)
+                  Font: =nfFonte
+                  Size: =12
+                  FontWeight: =FontWeight.Semibold
+                  Height: =50
+                  BorderThickness: =0
+                  BorderColor: =RGBA(0, 0, 0, 0)
+                  HoverBorderColor: =RGBA(0, 0, 0, 0)
+                  PressedBorderColor: =RGBA(0, 0, 0, 0)
+                  FocusedBorderThickness: =3
+                  FocusedBorderColor: =nfMarinho
+                  DisabledFill: =nfDesab
+                  DisabledColor: =nfTextoTer
+                  DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                  AutoDisableOnSelect: =true
+                  HoverColor: =Color.White
+                  PressedColor: =Color.White
+                  PaddingTop: =0
+                  PaddingRight: =16
+                  PaddingBottom: =0
+                  PaddingLeft: =16
+                  RadiusTopLeft: =14
+                  RadiusTopRight: =14
+                  RadiusBottomLeft: =14
+                  RadiusBottomRight: =14
+                  Fill: =nfAzul
+                  Color: =Color.White
+                  HoverFill: =nfAzulEscuro
+                  PressedFill: =nfMarinho
+                  DisplayMode: =If(IsBlank(lblErroCad.Text) && !varGravando, DisplayMode.Edit, DisplayMode.Disabled)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+    - conFolhaSalaCad:
+        Control: GroupContainer@1.5.0
+        Variant: AutoLayout
+        Properties:
+          LayoutDirection: =LayoutDirection.Vertical
+          DropShadow: =DropShadow.None
+          Fill: =nfSuperficie
+          BorderThickness: =0
+          RadiusTopLeft: =24
+          RadiusTopRight: =24
+          RadiusBottomLeft: =If(nfCelular, 0, 24)
+          RadiusBottomRight: =If(nfCelular, 0, 24)
+          LayoutGap: =16
+          X: =If(nfCelular, 0, (Parent.Width - Self.Width) / 2)
+          Y: =If(nfCelular && locTeclado, 36, nfCelular, Parent.Height - Self.Height, (Parent.Height - Self.Height) / 2)
+          Width: =If(nfCelular, Parent.Width, Min(480, Parent.Width - 48))
+          Height: =Min(If(nfCelular, 10 + 5 + 16, 22) + 50 + 16 + (88) + 16 + (110) + If(nfCelular, 24, 22), Parent.Height - If(nfCelular, 36, 48))
+          Visible: =locFolha = "SALA"
+          PaddingTop: =If(nfCelular, 10, 22)
+          PaddingBottom: =If(nfCelular, 24, 22)
+          PaddingLeft: =If(nfCelular, 20, 24)
+          PaddingRight: =If(nfCelular, 20, 24)
+        Children:
+        - conAlcaSalaCad:
+            Control: GroupContainer@1.5.0
+            Variant: ManualLayout
+            Properties:
+              DropShadow: =DropShadow.None
+              Fill: =nfAlca
+              BorderThickness: =0
+              RadiusTopLeft: =3
+              RadiusTopRight: =3
+              RadiusBottomLeft: =3
+              RadiusBottomRight: =3
+              Width: =36
+              Height: =5
+              Visible: =nfCelular
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Center
+        - conCabSalaCad:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Horizontal
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =12
+              Height: =50
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - conTitSalaCad:
+                Control: GroupContainer@1.5.0
+                Variant: AutoLayout
+                Properties:
+                  LayoutDirection: =LayoutDirection.Vertical
+                  DropShadow: =DropShadow.None
+                  Fill: =RGBA(0, 0, 0, 0)
+                  BorderThickness: =0
+                  LayoutGap: =2
+                  FillPortions: =1
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+                Children:
+                - lblTitSalaCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: ="Cadastrar " & varSalaNova.Sala
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =15
+                      FontWeight: =FontWeight.Semibold
+                      Color: =nfTexto
+                      Height: =28
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+                - lblSubSalaCad:
+                    Control: Label@2.5.1
+                    Properties:
+                      Text: =varSalaNova.Vaos * 2 & " muretas"
+                      Font: =nfFonte
+                      PaddingTop: =0
+                      PaddingBottom: =0
+                      PaddingLeft: =0
+                      PaddingRight: =0
+                      VerticalAlign: =VerticalAlign.Middle
+                      TabIndex: =-1
+                      Wrap: =false
+                      Size: =10.5
+                      Color: =nfTextoSec
+                      Height: =20
+                      FillPortions: =0
+                      LayoutMinWidth: =0
+                      LayoutMinHeight: =0
+                      AlignInContainer: =AlignInContainer.Stretch
+            - conFechaSalaCad:
+                Control: GroupContainer@1.5.0
+                Variant: ManualLayout
+                Properties:
+                  DropShadow: =DropShadow.None
+                  Fill: =nfCampo
+                  BorderThickness: =0
+                  RadiusTopLeft: =22
+                  RadiusTopRight: =22
+                  RadiusBottomLeft: =22
+                  RadiusBottomRight: =22
+                  Width: =44
+                  Height: =44
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Start
+                Children:
+                - icoSalaCadFechar:
+                    Control: Classic/Icon@2.5.0
+                    Properties:
+                      Icon: =Icon.Cancel
+                      Color: =nfTextoSec
+                      Fill: =RGBA(0, 0, 0, 0)
+                      HoverFill: =RGBA(0, 0, 0, 0)
+                      PressedFill: =RGBA(0, 0, 0, 0)
+                      HoverColor: =nfTexto
+                      PressedColor: =nfTexto
+                      X: =0
+                      Y: =0
+                      Width: =44
+                      Height: =44
+                      PaddingTop: =15
+                      PaddingRight: =15
+                      PaddingBottom: =15
+                      PaddingLeft: =15
+                      OnSelect: '=If(!varGravando, UpdateContext({locFolha: ""}))'
+                      TabIndex: =0
+                      AccessibleLabel: ="Fechar"
+                      Tooltip: ="Fechar"
+                      FocusedBorderThickness: =3
+                      FocusedBorderColor: =nfMarinho
+        - conCorpoSalaCad:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =14
+              LayoutOverflowY: =LayoutOverflow.Scroll
+              FillPortions: =1
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - lblSalaCad:
+                Control: Label@2.5.1
+                Properties:
+                  Text: ="Fornos " & varSalaNova.Ini & " a " & (varSalaNova.Ini + varSalaNova.Vaos - 1) & " de um lado e " & (varSalaNova.Ini + 100) & " a " & (varSalaNova.Ini + 99 + varSalaNova.Vaos) & " do outro. Todas entram sem registro e o primeiro lançamento preenche a situação."
+                  Font: =nfFonte
+                  PaddingTop: =0
+                  PaddingBottom: =0
+                  PaddingLeft: =0
+                  PaddingRight: =0
+                  VerticalAlign: =VerticalAlign.Middle
+                  TabIndex: =-1
+                  Wrap: =true
+                  Size: =12
+                  Color: =nfTexto
+                  Height: =88
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+        - conRodSalaCad:
+            Control: GroupContainer@1.5.0
+            Variant: AutoLayout
+            Properties:
+              LayoutDirection: =LayoutDirection.Vertical
+              DropShadow: =DropShadow.None
+              Fill: =RGBA(0, 0, 0, 0)
+              BorderThickness: =0
+              LayoutGap: =10
+              Height: =110
+              FillPortions: =0
+              LayoutMinWidth: =0
+              LayoutMinHeight: =0
+              AlignInContainer: =AlignInContainer.Stretch
+            Children:
+            - btnSalaOkCad:
+                Control: Classic/Button@2.2.0
+                Properties:
+                  Text: =If(varGravando, "Gravando…", "Cadastrar sala")
+                  OnSelect: |-
+                    =Set(varGravando, true);
+                    Set(varRevisao, varRevisao + 1);
+                    // relê a sala na lista: se já tiver alguma mureta, cria só as q faltam
+                    ClearCollect(colJaTem, Filter(lstMuretas, CodSala = varSalaNova.Sala));
+                    Clear(colLoteErro);
+                    Clear(colLoteOk);
+                    ClearCollect(
+                        colNovas,
+                        Filter(
+                            ForAll(
+                                Sequence(varSalaNova.Vaos * 2) As n,
+                                With(
+                                    {ld: If(n.Value <= varSalaNova.Vaos, 1, 2), v: Mod(n.Value - 1, varSalaNova.Vaos) + 1, ult: RoundDown((varSalaNova.Vaos - 3) / 10, 0)},
+                                    With(
+                                        {b: varSalaNova.Ini + (ld - 1) * 100, g: Min(RoundDown((v - 1) / 10, 0), ult)},
+                                        {Forno: b + v - 1, Lado: ld, Vao: v, Trecho: (b + g * 10) & "-" & If(g = ult, b + varSalaNova.Vaos - 1, b + g * 10 + 9)}
+                                    )
+                                )
+                            ),
+                            !(Forno in colJaTem.Forno)
+                        )
+                    );
+                    If(
+                        !nfAdmin,
+                        Notify("Só o administrador cadastra sala.", NotificationType.Error),
+                        If(
+                            IsBlank(LookUp(lstCadastros, Tipo = "SALA" && Title = varSalaNova.Sala)),
+                            Patch(
+                                lstCadastros,
+                                Defaults(lstCadastros),
+                                {Title: varSalaNova.Sala, Tipo: "SALA", 'Nome (field_2)': varSalaNova.Nome, Ordem: varSalaNova.Ordem, CodLocal: varSalaNova.Local, Ativo: true}
+                            )
+                        );
+                        If(
+                            !IsEmpty(Errors(lstCadastros)),
+                            Notify("Não consegui salvar. Confira a conexão e tente de novo." & If(nfAdmin, " (" & First(Errors(lstCadastros)).Message & ")", ""), NotificationType.Error),
+                            ForAll(
+                                colNovas As r,
+                                If(
+                                    IsBlankOrError(
+                                        Patch(
+                                            lstMuretas,
+                                            Defaults(lstMuretas),
+                                            {
+                                                Title: "PLANTA-1|" & r.Forno,
+                                                CodPlanta: "PLANTA-1",
+                                                CodLocal: varSalaNova.Local,
+                                                CodSala: varSalaNova.Sala,
+                                                Forno: r.Forno,
+                                                Lado: r.Lado,
+                                                Trecho: r.Trecho,
+                                                Vao: r.Vao,
+                                                Situacao: "SEM_REGISTRO",
+                                                Ativo: true
+                                            }
+                                        ).ID
+                                    ),
+                                    Collect(colLoteErro, {Forno: r.Forno}),
+                                    Collect(colLoteOk, {Forno: r.Forno})
+                                )
+                            );
+                            ClearCollect(colCad, lstCadastros);
+                            ClearCollect(colMur, lstMuretas);
+                            ClearCollect(colFiltroSala, {Id: "TODAS", Texto: "Todas as salas"});
+                            Collect(colFiltroSala, ForAll(nfSalas As s, {Id: s.Title, Texto: s.Title}));
+                            If(
+                                IsEmpty(colLoteErro),
+                                UpdateContext({locFolha: ""});
+                                Notify(varSalaNova.Sala & " pronta, com " & CountRows(Filter(colMur, CodSala = varSalaNova.Sala)) & " muretas sem registro.", NotificationType.Success),
+                                Notify("Criei " & CountRows(colLoteOk) & ", mas " & CountRows(colLoteErro) & " não gravaram. Toque em cadastrar de novo: só as que faltam serão criadas.", NotificationType.Error)
+                            )
+                        )
+                    );
+                    Set(varGravando, false)
+                  Font: =nfFonte
+                  Size: =12
+                  FontWeight: =FontWeight.Semibold
+                  Height: =50
+                  BorderThickness: =0
+                  BorderColor: =RGBA(0, 0, 0, 0)
+                  HoverBorderColor: =RGBA(0, 0, 0, 0)
+                  PressedBorderColor: =RGBA(0, 0, 0, 0)
+                  FocusedBorderThickness: =3
+                  FocusedBorderColor: =nfMarinho
+                  DisabledFill: =nfDesab
+                  DisabledColor: =nfTextoTer
+                  DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                  AutoDisableOnSelect: =true
+                  HoverColor: =Color.White
+                  PressedColor: =Color.White
+                  PaddingTop: =0
+                  PaddingRight: =16
+                  PaddingBottom: =0
+                  PaddingLeft: =16
+                  RadiusTopLeft: =14
+                  RadiusTopRight: =14
+                  RadiusBottomLeft: =14
+                  RadiusBottomRight: =14
+                  Fill: =nfAzul
+                  Color: =Color.White
+                  HoverFill: =nfAzulEscuro
+                  PressedFill: =nfMarinho
+                  DisplayMode: =If(varGravando, DisplayMode.Disabled, DisplayMode.Edit)
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+            - btnSalaNaoCad:
+                Control: Classic/Button@2.2.0
+                Properties:
+                  Text: ="Voltar"
+                  OnSelect: '=If(!varGravando, UpdateContext({locFolha: ""}))'
+                  Font: =nfFonte
+                  Size: =12
+                  FontWeight: =FontWeight.Semibold
+                  Height: =50
+                  BorderThickness: =0
+                  BorderColor: =RGBA(0, 0, 0, 0)
+                  HoverBorderColor: =RGBA(0, 0, 0, 0)
+                  PressedBorderColor: =RGBA(0, 0, 0, 0)
+                  FocusedBorderThickness: =3
+                  FocusedBorderColor: =nfMarinho
+                  DisabledFill: =nfDesab
+                  DisabledColor: =nfTextoTer
+                  DisabledBorderColor: =RGBA(0, 0, 0, 0)
+                  AutoDisableOnSelect: =true
+                  HoverColor: =nfTexto
+                  PressedColor: =nfTexto
+                  PaddingTop: =0
+                  PaddingRight: =16
+                  PaddingBottom: =0
+                  PaddingLeft: =16
+                  RadiusTopLeft: =14
+                  RadiusTopRight: =14
+                  RadiusBottomLeft: =14
+                  RadiusBottomRight: =14
+                  Fill: =nfCampo
+                  Color: =nfTexto
+                  HoverFill: =nfCampoHover
+                  PressedFill: =nfCampoForte
+                  FillPortions: =0
+                  LayoutMinWidth: =0
+                  LayoutMinHeight: =0
+                  AlignInContainer: =AlignInContainer.Stretch
+    - tmrSyncCad:
+        Control: Timer
+        Properties:
+          Duration: =15000
+          Repeat: =true
+          AutoStart: =true
+          AutoPause: =true
+          OnTimerEnd: |-
+            =// sincronização: relê acesso, cadastros e muretas do local sem atrapalhar quem tá lançando
+            If(
+                !IsBlank(varPerfil) && Connection.Connected && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && IsBlank(locFolha) &&
+                (!varSincronizando || DateDiff(varSyncInicio, Now(), TimeUnit.Seconds) > 120),
+                Set(varSincronizando, true);
+                Set(varSyncInicio, Now());
+                // virou a semana com o app aberto: troca a semana antes de ler
+                Set(varInicioSemana, DateAdd(Today(), -Mod(Weekday(Today()) - varDiaSemana + 7, 7), TimeUnit.Days));
+                Set(varAnoSemana, With({q: DateAdd(varInicioSemana, 3, TimeUnit.Days)}, Year(q) & "-S" & Text(RoundDown(DateDiff(Date(Year(q), 1, 1), q, TimeUnit.Days) / 7, 0) + 1, "00")));
+                With(
+                    {wRev: varRevisao, wDias: varHistDias, wForno: varForno},
+                    Set(varSyncOk, true);
+                    IfError(Refresh(lstAcessos), Set(varSyncOk, false));
+                    IfError(Refresh(lstCadastros), Set(varSyncOk, false));
+                    IfError(Refresh(lstMuretas), Set(varSyncOk, false));
+                    IfError(Refresh(lstMovimentacoes), Set(varSyncOk, false));
+                    IfError(Refresh(lstInspecoes), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncAcessos, Filter(lstAcessos, Email = nfEmail)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncCad, lstCadastros), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncMarca, FirstN(Sort(lstMuretas, Modificado, SortOrder.Descending), 1)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncInsp, Filter(lstInspecoes, AnoSemana = varAnoSemana)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncSemana, Filter(lstMovimentacoes, Tipo = "MUDANCA" && DataHoraMov >= varInicioSemana)), Set(varSyncOk, false));
+                    IfError(ClearCollect(colSyncAcessosTodos, lstAcessos), Set(varSyncOk, false));
+                    // as muretas só são lidas inteiras se a última alteração da lista for outra (poupa o SharePoint)
+                    If(
+                        varSyncOk && Concat(colSyncMarca, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(FirstN(Sort(colMur, Modificado, SortOrder.Descending), 1), ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                        IfError(ClearCollect(colSyncMur, lstMuretas), Set(varSyncOk, false));
+                        true,
+                        ClearCollect(colSyncMur, colMur);
+                        true
+                    );
+                    // só aplica se a leitura deu certo e nada mudou enquanto lia
+                    If(
+                        varSyncOk && !varGravando && !varCarregando && !Coalesce(varCarregandoHist, false) && IsBlank(locFolha) && varRevisao = wRev && varHistDias = wDias && varForno = wForno,
+                        If(
+                            Concat(Filter(colSyncAcessos, Coalesce(Ativo, true)), ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colAcessos, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                            Set(varPerfilAntes, varPerfil);
+                            Set(varPodeAntes, nfLancaEm);
+                            ClearCollect(colAcessos, Filter(colSyncAcessos, Coalesce(Ativo, true)));
+                            UpdateIf(colAcessos, true, {Perfil: Switch(Upper(Trim(Perfil)), "ADMINISTRADOR", "ADMIN", "LANÇADOR", "LANCADOR", "LANCADORA", "LANCADOR", "LANÇADORA", "LANCADOR", Upper(Trim(Perfil)))});
+                            Set(varPerfil, If(!IsBlank(LookUp(colAcessos, Perfil = "ADMIN")), "ADMIN", !IsBlank(LookUp(colAcessos, Perfil = "LANCADOR")), "LANCADOR", "CONSULTA"));
+                            If(
+                                varPerfil <> varPerfilAntes,
+                                Notify("Seu acesso foi atualizado: agora seu perfil é " & nfNomePerfil & ".", NotificationType.Information, 4000),
+                                nfLancaEm <> varPodeAntes,
+                                Notify(If(IsBlank(nfLancaEm), "Seu acesso foi atualizado: agora é só consulta.", "Seu acesso foi atualizado: agora você lança em " & nfLancaEm & "."), NotificationType.Information, 4000)
+                            )
+                        );
+                        If(
+                            Concat(colSyncCad, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colCad, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","),
+                            ClearCollect(colCad, colSyncCad);
+                            Set(varHorasEstorno, Coalesce(LookUp(colCad, Tipo = "PARAMETRO" && Title = "HORAS_ESTORNO_PROPRIO").Valor, 24));
+                            Set(varDiaSemana, Coalesce(LookUp(colCad, Tipo = "PARAMETRO" && Title = "DIA_INICIO_SEMANA").Valor, 2))
+                        );
+                        If(Concat(colSyncMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colMur, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colMur, colSyncMur));
+                        If(Concat(colSyncInsp, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colInsp, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colInsp, colSyncInsp));
+                        If(Concat(colSyncSemana, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colMovSemana, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colMovSemana, colSyncSemana));
+                        If(Concat(colSyncAcessosTodos, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ",") <> Concat(colAcessosTodos, ID & ":" & Text(Modificado, "yyyy-mm-dd hh:mm:ss"), ","), ClearCollect(colAcessosTodos, colSyncAcessosTodos); UpdateIf(colAcessosTodos, true, {Perfil: Switch(Upper(Trim(Perfil)), "ADMINISTRADOR", "ADMIN", "LANÇADOR", "LANCADOR", "LANCADORA", "LANCADOR", "LANÇADORA", "LANCADOR", Upper(Trim(Perfil)))}));
+                        Set(varUltimaSync, Now())
+                    )
+                );
+                Set(varSincronizando, false)
+            )
+          Visible: =false
+          X: =0
+          Y: =0
+          Width: =1
+          Height: =1

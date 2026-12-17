@@ -1,0 +1,26 @@
+{
+  "visual": {
+    "name": "muretas3D",
+    "displayName": "Mapa Muretas 3D",
+    "guid": "muretasContencao3D4F7A1C92B6E04D5E8A3372D90C15F6AB",
+    "visualClassName": "Visual",
+    "version": "1.1.1.0",
+    "description": "Mapa 3D navegável das muretas de contenção: planta, sala, trecho e mureta.",
+    "supportUrl": "https://example.com",
+    "gitHubUrl": ""
+  },
+  "apiVersion": "5.11.1",
+  "author": {
+    "name": "Miguel Luan Govea dos Santos",
+    "email": "miguel@example.com"
+  },
+  "assets": {
+    "icon": "assets/icon.png"
+  },
+  "externalJS": null,
+  "style": "style/visual.less",
+  "capabilities": "capabilities.json",
+  "dependencies": null,
+  "stringResources": [],
+  "version": "1.1.1.0"
+}
