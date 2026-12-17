@@ -2,11 +2,11 @@
 
 Controle das muretas de contenção que ficam embaixo dos fornos de uma planta industrial. A situação de cada mureta é lançada num app em **Power Apps + SharePoint**, e o acompanhamento fica no **Power BI**, com um **mapa 3D** da planta que eu fiz como custom visual.
 
-> Versão de portfólio. Nomes de locais, listas e fontes de dados foram trocados ou removidos, os dados de exemplo são fictícios e, nas imagens, a marca da empresa, as salas, a numeração dos fornos e os números foram borrados.
+> Versão de portfólio. Nomes de locais, listas e fontes de dados foram trocados ou removidos, os dados de exemplo são fictícios e, nas imagens, a marca da empresa, os nomes das salas e a numeração dos fornos foram borrados.
 
 **In English:** Condition tracking for the containment walls under the furnaces of an industrial plant. Operators log each wall (OK, partial or broken) in a Power Apps + SharePoint app, and Power BI shows the current state and history, with a 3D plant map I built as a custom visual (TypeScript, Three.js/WebGL). Portfolio version: names, data sources and data were replaced or removed.
 
-![Tela inicial do app](assets/screenshots/01-app-inicio.png)
+![Mapa 3D no Power BI](assets/screenshots/01-bi-mapa-3d.png)
 
 
 ## O desafio técnico
@@ -59,6 +59,8 @@ Cada mureta tem um de três níveis: **OK** (parede inteira), **Parcial** (falta
 6. No **Power BI**, acompanha os trechos com mais dano, a evolução e o mapa 3D.
 
 Detalhes de cada tela em [`docs/funcionalidades.md`](docs/funcionalidades.md).
+
+![Tela inicial do app](assets/screenshots/02-app-inicio.png)
 
 O app se adapta ao tamanho da tela: menu lateral no computador e barra embaixo no celular.
 
@@ -126,7 +128,7 @@ Mais detalhes em [`docs/desenvolvimento.md`](docs/desenvolvimento.md).
 │   ├── powerapps/            telas do app em Power Fx (.pa.yaml)
 │   ├── powerbi/              medidas DAX e consultas Power Query
 │   └── visual-3d/            código-fonte do custom visual (TypeScript + Three.js)
-├── assets/screenshots/       telas do app (borradas)
+├── assets/screenshots/       telas do app e do BI (borradas)
 ├── docs/
 │   ├── arquitetura.md        listas, gravação, perfis e sincronização
 │   ├── funcionalidades.md    o que cada tela e página faz
