@@ -2,11 +2,11 @@
 
 Controle das muretas de contenção que ficam embaixo dos fornos de uma planta industrial. A situação de cada mureta é lançada num app em **Power Apps + SharePoint**, e o acompanhamento fica no **Power BI**, com um **mapa 3D** da planta que eu fiz como custom visual.
 
-> Versão de portfólio. Nomes de locais, listas e fontes de dados foram trocados ou removidos, a numeração e a quantidade de fornos são fictícias, e os dados das telas e dos exemplos também. As páginas do BI são uma reprodução do layout com esses dados.
+> Versão de portfólio. Nomes de locais, listas e fontes de dados foram trocados ou removidos, os dados de exemplo são fictícios e, nas imagens, a marca da empresa, as salas, a numeração dos fornos e os números foram borrados.
 
 **In English:** Condition tracking for the containment walls under the furnaces of an industrial plant. Operators log each wall (OK, partial or broken) in a Power Apps + SharePoint app, and Power BI shows the current state and history, with a 3D plant map I built as a custom visual (TypeScript, Three.js/WebGL). Portfolio version: names, data sources and data were replaced or removed.
 
-![Mapa 3D no Power BI](assets/screenshots/02-bi-mapa-3d.png)
+![Tela inicial do app](assets/screenshots/01-app-inicio.png)
 
 
 ## O desafio técnico
@@ -49,8 +49,6 @@ Dividi em duas ferramentas, cada uma com um papel:
 
 Cada mureta tem um de três níveis: **OK** (parede inteira), **Parcial** (faltam alguns blocos) ou **Quebrada** (caiu a maior parte). Quem ainda não teve lançamento aparece como **Sem registro**.
 
-![Os três níveis](assets/screenshots/14-niveis.png)
-
 ## Como funciona na prática
 
 1. O usuário entra pelo e-mail corporativo. O perfil vem da lista de acessos: **Administrador**, **Lançador** (por local) ou **Consulta**.
@@ -62,23 +60,7 @@ Cada mureta tem um de três níveis: **OK** (parede inteira), **Parcial** (falta
 
 Detalhes de cada tela em [`docs/funcionalidades.md`](docs/funcionalidades.md).
 
-| Início do app | Sala no app, vista da rua |
-|---|---|
-| ![Início](assets/screenshots/01-app-inicio.png) | ![Sala no app](assets/screenshots/03-app-mapa-da-sala.png) |
-
-O BI mostra onde atuar e como a situação muda a cada semana:
-
-| Hoje | Evolução |
-|---|---|
-| ![Hoje](assets/screenshots/12-bi-hoje.png) | ![Evolução](assets/screenshots/13-bi-evolucao.png) |
-
-No mapa 3D, dá pra abrir uma sala, com as quebradas marcadas e todos os trechos do lado embaixo:
-
-![Sala no mapa 3D](assets/screenshots/04-bi-mapa-sala.png)
-
-O app se adapta ao tamanho da tela. No celular, o menu vai pro rodapé:
-
-![App no celular](assets/screenshots/05-app-celular.png)
+O app se adapta ao tamanho da tela: menu lateral no computador e barra embaixo no celular.
 
 ## Arquitetura
 
@@ -144,9 +126,7 @@ Mais detalhes em [`docs/desenvolvimento.md`](docs/desenvolvimento.md).
 │   ├── powerapps/            telas do app em Power Fx (.pa.yaml)
 │   ├── powerbi/              medidas DAX e consultas Power Query
 │   └── visual-3d/            código-fonte do custom visual (TypeScript + Three.js)
-├── assets/
-│   ├── screenshots/          telas do app e do BI, com dados fictícios
-│   └── social-preview.png    capa do repositório
+├── assets/screenshots/       telas do app (borradas)
 ├── docs/
 │   ├── arquitetura.md        listas, gravação, perfis e sincronização
 │   ├── funcionalidades.md    o que cada tela e página faz
