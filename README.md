@@ -6,7 +6,13 @@ Controle das muretas de contenção que ficam embaixo dos fornos de uma planta i
 
 **In English:** Condition tracking for the containment walls under the furnaces of an industrial plant. Operators log each wall (OK, partial or broken) in a Power Apps + SharePoint app, and Power BI shows the current state and history, with a 3D plant map I built as a custom visual (TypeScript, Three.js/WebGL). Portfolio version: names, data sources and data were replaced or removed.
 
-![Planta inteira no mapa 3D](assets/screenshots/01-planta.png)
+**No BI:** a planta inteira, com as quebradas de cada sala.
+
+![BI: planta inteira no mapa 3D](assets/screenshots/01-bi-planta.png)
+
+**No app:** uma sala vista da rua, com cada trecho na cor do pior dano.
+
+![App: sala vista da rua](assets/screenshots/02-app-sala.png)
 
 
 ## O desafio técnico
@@ -59,10 +65,6 @@ Cada mureta tem um de três níveis: **OK** (parede inteira), **Parcial** (falta
 6. No **Power BI**, acompanha os trechos com mais dano, a evolução e o mapa 3D.
 
 Detalhes de cada tela em [`docs/funcionalidades.md`](docs/funcionalidades.md).
-
-Com foco num galpão, o app mostra ele visto da rua. Cada trecho tem a cor do pior dano, e tocando nele aparecem as muretas uma a uma:
-
-![Galpão visto da rua no app](assets/screenshots/02-galpao.png)
 
 O app se adapta ao tamanho da tela: menu lateral no computador e barra embaixo no celular.
 

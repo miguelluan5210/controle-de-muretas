@@ -31,11 +31,11 @@ Cinco listas do SharePoint. A chave de uma mureta é **planta + número do forno
 
 ## lstInspecoes: trechos conferidos na semana
 
-Uma linha por trecho e semana: `AnoSemana`, `InicioSemana`, sala, lado e trecho, a contagem por situação naquele momento, `QtdMudancas` e quem conferiu.
+Uma linha por trecho e semana: `AnoSemana`, `InicioSemana`, sala, lado e trecho, a contagem por situação naquele momento (`QtdMuretas`, `QtdOK`, `QtdParcial`, `QtdQuebrada`), `QtdMudancas`, quem conferiu e quando (`DataHoraInspecao`).
 
 ## lstCadastros: tabelas de apoio numa lista só
 
-A coluna `Tipo` separa: `LOCAL`, `SALA` (com o local), `TURNO` (com início e fim) e `PARAMETRO` (prazo pra desfazer e dia em que a semana começa).
+O código fica em `Title` e a coluna `Tipo` separa: `LOCAL`, `SALA` (com o local), `TURNO` (com `HoraInicio` e `HoraFim`) e `PARAMETRO` (com `Valor`: prazo pra desfazer e dia em que a semana começa).
 
 ## lstAcessos: perfil por pessoa e local
 

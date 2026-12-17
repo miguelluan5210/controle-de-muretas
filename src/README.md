@@ -1,6 +1,6 @@
 # src/ — código anonimizado
 
-Aqui está o código do projeto. Troquei por valores genéricos tudo que identifica a empresa: endereço do SharePoint, nomes de listas e da base de funcionários, e-mails, códigos de sala e de local e a numeração dos fornos. A lógica está igual à original.
+Aqui está o código do projeto. Troquei por valores genéricos tudo que identifica a empresa: endereço do SharePoint, nomes de listas e da base de funcionários, e-mails, códigos de sala e de local e a numeração dos fornos. A quantidade de fornos por sala também é fictícia. A lógica está igual à original.
 
 ## Por onde começar
 
